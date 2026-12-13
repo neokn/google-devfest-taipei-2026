@@ -66,7 +66,6 @@ cp example.env .env
 - 直接輸入訊息並按 `Enter` 與 Gemini 對話
 - `/status`：檢視目前模型、認證方式與已載入的 skills
 - `/skills`：列出可用的 skills
-- `/reload`：依序執行 go build、go vet、go test，全部通過後就地重啟 goost
 - `/help`：顯示指令列表
 - `/quit` 或 `Ctrl+C`：離開
 
@@ -91,7 +90,6 @@ internal/infrastructure/gemini/gemini.go    Gemini model 連線設定（Vertex A
 internal/infrastructure/mcp/                讀取 .mcp.json，用 mcptoolset 接入 stdio / http / sse 的 MCP server（含 OAuth）
 internal/infrastructure/skills/             找出 SKILL.md 目錄，接上 ADK skilltoolset
 internal/infrastructure/sandbox/            限制在工作目錄內的檔案工具與 run_shell（os.Root 加作業系統 sandbox）
-internal/infrastructure/gotoolchain/        /reload 用的 go build、vet、test 與換掉執行檔
 internal/infrastructure/dotenv/dotenv.go    .env 載入
 
 internal/presentation/cli/                  flag 與環境變數解析、-p 單次模式

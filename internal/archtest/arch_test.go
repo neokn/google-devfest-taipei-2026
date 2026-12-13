@@ -217,8 +217,8 @@ func listPackages(t *testing.T) []pkg {
 // touchSources walks every directory and .go file of the module from this test
 // process. `go list` reads them in a child process, which the test cache cannot
 // see; opening them here makes the cache key depend on them, so a plain
-// `go test ./...` (as /reload runs it) re-runs this test after any source
-// change, including a new package directory.
+// `go test ./...` re-runs this test after any source change, including a new
+// package directory.
 func touchSources(t *testing.T, root string) {
 	t.Helper()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

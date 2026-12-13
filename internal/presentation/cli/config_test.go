@@ -158,8 +158,10 @@ func TestParseRejectsRemovedFlags(t *testing.T) {
 
 func TestUsageListsOnlyRealTUICommands(t *testing.T) {
 	u := Usage()
-	if !strings.Contains(u, "/reload") {
-		t.Error("Usage does not list /reload")
+	for _, cmd := range []string{"/skills", "/status", "/help", "/quit"} {
+		if !strings.Contains(u, cmd) {
+			t.Errorf("Usage does not list %s", cmd)
+		}
 	}
 	for _, gone := range []string{"/improve", "auto-approve", "GOOST_REPO", "--repo"} {
 		if strings.Contains(u, gone) {

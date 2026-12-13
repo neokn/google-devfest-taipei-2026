@@ -29,8 +29,6 @@ type Deps struct {
 	// NewSendPrompt builds the send-prompt use case. It is called on the first
 	// prompt so the TUI can open before an API key is present.
 	NewSendPrompt func(ctx context.Context) (*sendprompt.SendPrompt, error)
-	// Reload builds and verifies a new binary, returning its path to re-exec.
-	Reload func(ctx context.Context) (string, error)
 	// ListSkills returns currently available skills for /skills and /status.
 	ListSkills func(ctx context.Context) ([]SkillInfo, error)
 	// Notices returns startup and runtime notices, such as MCP servers that
@@ -51,7 +49,6 @@ type Model struct {
 	buf          transcript.Buffer
 	busy         bool
 	busyLabel    string
-	reloadBinary string
 	noticesShown int
 	width        int
 	height       int
@@ -60,9 +57,6 @@ type Model struct {
 	mu         sync.Mutex
 	sendPrompt *sendprompt.SendPrompt
 }
-
-// ReloadBinary returns the path of the verified binary to re-exec after Quit, if any.
-func (m *Model) ReloadBinary() string { return m.reloadBinary }
 
 // New constructs the chat model. The program is attached later by Run.
 func New(deps Deps) *Model {
@@ -154,19 +148,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showNotices()
 		m.refresh()
 		return m, nil
-	case reloadDoneMsg:
-		m.busy = false
-		m.busyLabel = ""
-		if msg.err != nil {
-			m.buf.Add(transcript.KindError, "", msg.err.Error())
-			m.refresh()
-			return m, nil
-		}
-		m.reloadBinary = msg.binary
-		if m.cancel != nil {
-			m.cancel()
-		}
-		return m, tea.Quit
 	case tea.KeyMsg:
 		return m.onKey(msg)
 	default:
@@ -217,12 +198,6 @@ func (m *Model) submit() tea.Cmd {
 		m.showStatus()
 	case text == "/skills":
 		m.showSkills()
-	case text == "/reload":
-		if m.deps.Reload == nil {
-			m.buf.Add(transcript.KindError, "", "Reload is not configured.")
-			break
-		}
-		return m.startReload()
 	case strings.HasPrefix(text, "/"):
 		m.buf.Add(transcript.KindSystem, "", "Unknown command. Type /help.")
 	default:
@@ -274,17 +249,6 @@ func (m *Model) showSkills() {
 	m.buf.Add(transcript.KindSystem, "", b.String())
 }
 
-func (m *Model) startReload() tea.Cmd {
-	m.buf.Add(transcript.KindSystem, "", "Reloading: running go build, go vet, and go test...")
-	m.busy = true
-	m.busyLabel = "reloading"
-	m.refresh()
-	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		bin, err := m.deps.Reload(m.ctx)
-		return reloadDoneMsg{binary: bin, err: err}
-	})
-}
-
 func (m *Model) startChat(text string) tea.Cmd {
 	m.buf.Add(transcript.KindUser, "", text)
 	m.busy = true
@@ -333,14 +297,9 @@ func (m *Model) Plain() string {
 
 type eventMsg struct{ ev sendprompt.Event }
 type doneMsg struct{ err error }
-type reloadDoneMsg struct {
-	binary string
-	err    error
-}
 
 const helpText = `Commands
   /skills          list available skills
-  /reload          run go build, go vet, go test, then restart in place
   /status          show the current model, auth, and skills configuration
   /help            show this help
   /quit            leave goost

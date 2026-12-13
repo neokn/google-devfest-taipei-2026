@@ -16,7 +16,6 @@ import (
 	"github.com/neokn/goost/internal/infrastructure/adk"
 	"github.com/neokn/goost/internal/infrastructure/dotenv"
 	"github.com/neokn/goost/internal/infrastructure/gemini"
-	"github.com/neokn/goost/internal/infrastructure/gotoolchain"
 	"github.com/neokn/goost/internal/infrastructure/mcp"
 	"github.com/neokn/goost/internal/infrastructure/sandbox"
 	"github.com/neokn/goost/internal/infrastructure/skills"
@@ -276,19 +275,12 @@ func main() {
 		return
 	}
 
-	reloader := gotoolchain.Builder{
-		RepoDir: rt.workDir,
-		Target:  gotoolchain.DefaultTarget(rt.workDir),
-	}
-	gotoolchain.CleanupOldBinaries(reloader.Target)
-
 	model := tui.New(tui.Deps{
 		Model:    cfg.Model,
 		AuthInfo: cfg.AuthSummary(),
 		NewSendPrompt: func(ctx context.Context) (*sendprompt.SendPrompt, error) {
 			return newSendPrompt(ctx, cfg, rt)
 		},
-		Reload:  reloader.BuildAndSwap,
 		Notices: func() []string { return append(append([]string(nil), mcpNotices...), rt.mcpProblems()...) },
 		ListSkills: func(ctx context.Context) ([]tui.SkillInfo, error) {
 			if rt.skills == nil {
@@ -308,13 +300,6 @@ func main() {
 	if err := tui.Run(model); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
-	}
-	if next := model.ReloadBinary(); next != "" {
-		_ = rt.closeFn()
-		if err := gotoolchain.Exec(next, os.Args, os.Environ()); err != nil {
-			fmt.Fprintln(os.Stderr, err.Error())
-			os.Exit(1)
-		}
 	}
 }
 

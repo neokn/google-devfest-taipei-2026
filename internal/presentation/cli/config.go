@@ -130,7 +130,7 @@ change it. An http server without an Authorization header signs in with OAuth
 in the browser at startup in the TUI and with --web (not with -p); tokens are
 kept in the system keychain on macOS and Windows, and in memory elsewhere.
 
-Inside the TUI: /skills, /reload, /status, /help, /quit.
+Inside the TUI: /skills, /status, /help, /quit.
 File tools stay inside the directory goost was started from.
 `)
 }

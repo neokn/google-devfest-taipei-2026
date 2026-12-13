@@ -16,7 +16,7 @@ func TestHelpStatusAndUnknownCommand(t *testing.T) {
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
 		t.Fatal("help should not start the agent")
 	}
-	if !strings.Contains(m.Plain(), "/status") || !strings.Contains(m.Plain(), "/reload") || !strings.Contains(m.Plain(), "/skills") {
+	if !strings.Contains(m.Plain(), "/status") || !strings.Contains(m.Plain(), "/skills") {
 		t.Fatalf("help missing commands from transcript:\n%s", m.Plain())
 	}
 
@@ -30,63 +30,6 @@ func TestHelpStatusAndUnknownCommand(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if !strings.Contains(m.Plain(), "Unknown command") {
 		t.Fatalf("transcript:\n%s", m.Plain())
-	}
-}
-
-func TestReloadSuccessSetsBinaryAndQuits(t *testing.T) {
-	m := New(Deps{
-		Model: "gemini-4-neon",
-		Reload: func(context.Context) (string, error) {
-			return "/tmp/bin/goost", nil
-		},
-	})
-
-	m.input.SetValue("/reload")
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd == nil {
-		t.Fatal("expected /reload to start async command")
-	}
-	if !m.busy {
-		t.Fatal("expected model to be busy while reloading")
-	}
-
-	_, quitCmd := m.Update(reloadDoneMsg{binary: "/tmp/bin/goost"})
-	if m.busy {
-		t.Fatal("expected busy to clear after reloadDoneMsg")
-	}
-	if m.ReloadBinary() != "/tmp/bin/goost" {
-		t.Fatalf("ReloadBinary = %q, want /tmp/bin/goost", m.ReloadBinary())
-	}
-	if quitCmd == nil {
-		t.Fatal("expected tea.Quit command after successful reload")
-	}
-	if _, ok := quitCmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected tea.QuitMsg, got %T", quitCmd())
-	}
-}
-
-func TestReloadFailureKeepsSessionAlive(t *testing.T) {
-	m := New(Deps{
-		Model: "gemini-4-neon",
-		Reload: func(context.Context) (string, error) {
-			return "", errors.New("go test failed")
-		},
-	})
-
-	m.input.SetValue("/reload")
-	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-
-	_, cmd := m.Update(reloadDoneMsg{err: errors.New("go test failed")})
-	if m.busy {
-		t.Fatal("expected busy to clear after failed reload")
-	}
-	if cmd != nil {
-		t.Fatal("expected no quit command on failed reload")
-	}
-	if m.ReloadBinary() != "" {
-		t.Fatalf("expected empty ReloadBinary, got %q", m.ReloadBinary())
-	}
-	if !strings.Contains(m.Plain(), "go test failed") {
-		t.Fatalf("expected error in transcript:\n%s", m.Plain())
 	}
 }
 
