@@ -38,29 +38,36 @@
 ### 1. 透過 `os.Root` 安全讀取 `AGENTS.md`
 
 ```go
-data, err := root.ReadFile("AGENTS.md")
-if errors.Is(err, os.ErrNotExist) {
+f, err := root.Open("AGENTS.md") // symlink 指向工作目錄外時，os.Root 會拒絕
+if errors.Is(err, fs.ErrNotExist) {
 	return "", nil // 沒有 AGENTS.md 不是錯誤
 }
-content := strings.TrimSpace(truncate(data, 32*1024))
+// 只讀到上限多 1 byte，就能判斷是否超長，不必把大檔整個讀進記憶體
+data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 ```
 
-### 2. 併入 `llmagent.Config.Instruction`
+超過 32 KB 時要退回 UTF-8 字元邊界再截斷：中文字一個字佔 3 bytes，直接按 byte 切可能切在字的中間，產生不合法的 UTF-8。
+
+### 2. 併入 System Prompt：用 `InstructionProvider`，不要用 `Instruction`
+
+`llmagent.Config.Instruction` 是**模板**：ADK 會把 `{key}` 換成 session state 的值，找不到 key 時整輪對話直接失敗（`state key does not exist`）。`AGENTS.md` 是使用者寫的文字，常含 Go 或 JSON 範例的大括號，所以組好的內容要改走 `InstructionProvider`，ADK 會原文送出、不做置換。
 
 ```go
-func composeInstruction(base, agentsMD string) string {
+func ComposeInstruction(base, agentsMD string) string {
 	if agentsMD == "" {
 		return base
 	}
 	return base + "\n\n## Project Instructions (AGENTS.md)\n\n" + agentsMD
 }
 
-// 傳入 Root Agent 與需要遵守專案規範的 Sub-agents
+composed := ComposeInstruction(CoordinatorInstruction, agentsMD)
 ag, _ := llmagent.New(llmagent.Config{
-	Name:        "goost",
-	Model:       llm,
-	Instruction: composeInstruction(CoordinatorInstruction, agentsMD),
-	SubAgents:   subAgents,
+	Name:  "goost",
+	Model: llm,
+	InstructionProvider: func(agent.ReadonlyContext) (string, error) {
+		return composed, nil
+	},
+	SubAgents: subAgents, // planner 與 executor 也用同樣方式附加
 })
 ```
 
