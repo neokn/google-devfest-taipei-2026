@@ -16,12 +16,6 @@ import (
 	"github.com/neokn/goost/internal/presentation/transcript"
 )
 
-// SkillInfo is the display metadata for one available skill.
-type SkillInfo struct {
-	Name        string
-	Description string
-}
-
 // Deps is everything the TUI needs from main.
 type Deps struct {
 	Model    string
@@ -29,8 +23,6 @@ type Deps struct {
 	// NewSendPrompt builds the send-prompt use case. It is called on the first
 	// prompt so the TUI can open before an API key is present.
 	NewSendPrompt func(ctx context.Context) (*sendprompt.SendPrompt, error)
-	// ListSkills returns currently available skills for /skills and /status.
-	ListSkills func(ctx context.Context) ([]SkillInfo, error)
 	// Notices returns startup and runtime notices, such as MCP servers that
 	// failed or were skipped. The list only grows; each entry is shown once,
 	// at startup or after the turn that added it.
@@ -196,8 +188,6 @@ func (m *Model) submit() tea.Cmd {
 		return tea.Quit
 	case text == "/status":
 		m.showStatus()
-	case text == "/skills":
-		m.showSkills()
 	case strings.HasPrefix(text, "/"):
 		m.buf.Add(transcript.KindSystem, "", "Unknown command. Type /help.")
 	default:
@@ -210,43 +200,7 @@ func (m *Model) submit() tea.Cmd {
 
 func (m *Model) showStatus() {
 	status := fmt.Sprintf("model %s\nauth %s", m.deps.Model, m.deps.AuthInfo)
-	if m.deps.ListSkills != nil {
-		list, err := m.deps.ListSkills(m.ctx)
-		if err != nil {
-			status += fmt.Sprintf("\nskills error: %v", err)
-		} else if len(list) == 0 {
-			status += "\nskills none"
-		} else {
-			names := make([]string, len(list))
-			for i, s := range list {
-				names[i] = s.Name
-			}
-			status += fmt.Sprintf("\nskills (%d) %s", len(list), strings.Join(names, ", "))
-		}
-	}
 	m.buf.Add(transcript.KindSystem, "", status)
-}
-
-func (m *Model) showSkills() {
-	if m.deps.ListSkills == nil {
-		m.buf.Add(transcript.KindSystem, "", "No skills loaded.")
-		return
-	}
-	list, err := m.deps.ListSkills(m.ctx)
-	if err != nil {
-		m.buf.Add(transcript.KindError, "", err.Error())
-		return
-	}
-	if len(list) == 0 {
-		m.buf.Add(transcript.KindSystem, "", "No skills loaded.")
-		return
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Skills (%d)", len(list))
-	for _, s := range list {
-		fmt.Fprintf(&b, "\n  %-20s %s", s.Name, s.Description)
-	}
-	m.buf.Add(transcript.KindSystem, "", b.String())
 }
 
 func (m *Model) startChat(text string) tea.Cmd {
@@ -299,8 +253,7 @@ type eventMsg struct{ ev sendprompt.Event }
 type doneMsg struct{ err error }
 
 const helpText = `Commands
-  /skills          list available skills
-  /status          show the current model, auth, and skills configuration
+  /status          show the current model and auth
   /help            show this help
   /quit            leave goost
 

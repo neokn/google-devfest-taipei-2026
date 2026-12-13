@@ -18,7 +18,6 @@ import (
 	"github.com/neokn/goost/internal/infrastructure/gemini"
 	"github.com/neokn/goost/internal/infrastructure/mcp"
 	"github.com/neokn/goost/internal/infrastructure/sandbox"
-	"github.com/neokn/goost/internal/infrastructure/skills"
 	"github.com/neokn/goost/internal/presentation/cli"
 	"github.com/neokn/goost/internal/presentation/tui"
 
@@ -53,9 +52,8 @@ var defaultAllowedBins = map[string]bool{
 type runtimeTools struct {
 	workDir string
 	tools   []tool.Tool
-	// toolsets are every toolset attached so far, MCP and skills together.
+	// toolsets are every toolset attached so far (the MCP toolset).
 	toolsets []tool.Toolset
-	skills   *skills.Catalog
 	mcp      *mcp.Toolset
 	closeFn  func() error
 }
@@ -114,12 +112,8 @@ func attachMCP(ctx context.Context, rt *runtimeTools, interactive bool) ([]strin
 	if len(cfg.Servers) == 0 {
 		return notices, nil
 	}
-	reserved, err := reservedToolNames(ctx, rt)
-	if err != nil {
-		return nil, err
-	}
 	ts, errs := mcp.Connect(ctx, cfg, rt.workDir, mcp.Options{
-		Reserved:    reserved,
+		Reserved:    reservedToolNames(rt),
 		Interactive: interactive,
 		Notify:      func(s string) { fmt.Fprintln(os.Stderr, s) },
 	})
@@ -136,23 +130,16 @@ func attachMCP(ctx context.Context, rt *runtimeTools, interactive bool) ([]strin
 	return notices, nil
 }
 
-// reservedToolNames lists every tool name an MCP tool must not take: the tools
-// attached so far and the Gemini web tools the root agent carries next to MCP.
-// goost's own tools win over same-named MCP tools: they are the ones the sandbox
-// and skills rules cover.
-func reservedToolNames(ctx context.Context, rt *runtimeTools) ([]string, error) {
+// reservedToolNames lists every tool name an MCP tool must not take: goost's
+// own tools and the Gemini web tools the root agent carries next to MCP. goost's
+// own tools win over same-named MCP tools: they are the ones the sandbox rules
+// cover.
+func reservedToolNames(rt *runtimeTools) []string {
 	var names []string
 	for _, t := range slices.Concat(rt.tools, webTools()) {
 		names = append(names, t.Name())
 	}
-	for _, ts := range rt.toolsets {
-		more, err := mcp.ToolNames(ctx, ts)
-		if err != nil {
-			return nil, err
-		}
-		names = append(names, more...)
-	}
-	return names, nil
+	return names
 }
 
 // mcpProblems reports servers and tools skipped while the agent runs.
@@ -161,23 +148,6 @@ func (rt *runtimeTools) mcpProblems() []string {
 		return nil
 	}
 	return rt.mcp.Problems()
-}
-
-func attachSkills(ctx context.Context, rt *runtimeTools, skillsDir string) error {
-	cat, err := skills.Load(ctx, skills.Config{
-		WorkDir: rt.workDir,
-		Dirs:    skills.ParseDirList(skillsDir),
-	})
-	if err != nil {
-		return err
-	}
-	rt.skills = cat
-	prev := rt.closeFn
-	rt.closeFn = func() error { return errors.Join(cat.Close(), prev()) }
-	if ts := cat.Toolset(); ts != nil {
-		rt.toolsets = append(rt.toolsets, ts)
-	}
-	return nil
 }
 
 func main() {
@@ -207,12 +177,6 @@ func main() {
 	}
 	defer func() { _ = rt.closeFn() }()
 
-	if err := attachSkills(ctx, rt, cfg.SkillsDir); err != nil {
-		fmt.Fprintln(os.Stderr, err.Error())
-		os.Exit(1)
-	}
-
-	// After skills: attachMCP reserves the names of every tool attached so far.
 	mcpNotices, err := attachMCP(ctx, rt, cfg.Prompt == "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
@@ -251,20 +215,6 @@ func main() {
 			return newSendPrompt(ctx, cfg, rt)
 		},
 		Notices: func() []string { return append(append([]string(nil), mcpNotices...), rt.mcpProblems()...) },
-		ListSkills: func(ctx context.Context) ([]tui.SkillInfo, error) {
-			if rt.skills == nil {
-				return nil, nil
-			}
-			list, err := rt.skills.List(ctx)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]tui.SkillInfo, len(list))
-			for i, s := range list {
-				out[i] = tui.SkillInfo{Name: s.Name, Description: s.Description}
-			}
-			return out, nil
-		},
 	})
 	if err := tui.Run(model); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
@@ -279,7 +229,7 @@ func webTools() []tool.Tool {
 
 // rootOptions is what the root agent carries: every local tool (list_files,
 // read_file, write_file, edit_file, run_shell) and the Gemini web tools, plus
-// every toolset (MCP and skills).
+// every toolset (MCP).
 func rootOptions(rt *runtimeTools) adk.Options {
 	return adk.Options{
 		Instruction: adk.Instruction,

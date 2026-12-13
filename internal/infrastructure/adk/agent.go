@@ -34,8 +34,8 @@ File tools (list_files, read_file, write_file, edit_file) work only inside the w
 run_shell may read outside it, except home dot directories such as ~/.ssh, but writes only to the workspace and temp directories.
 Git-ignored .env files are off limits to every tool, and .mcp.json is read-only.
 google_search and url_context, when available, look things up on the web.
-When MCP tools are available, use them to look up information or act on the external systems they cover. When skills are available, load a relevant one (load_skill and its related tools) for reference procedures.
-Call local tools, MCP tools, or skills as needed, and report verified results concisely.`
+When MCP tools are available, use them to look up information or act on the external systems they cover.
+Call local tools or MCP tools as needed, and report verified results concisely.`
 
 // Options configures optional capabilities on the ADK agent.
 type Options struct {

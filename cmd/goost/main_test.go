@@ -68,47 +68,6 @@ func TestInitRuntimeToolsRegistersUniqueSandboxTools(t *testing.T) {
 	}
 }
 
-func TestAttachSkillsRegistersSkillToolsetWhenPresent(t *testing.T) {
-	dir := t.TempDir()
-	rt, err := initRuntimeTools(dir)
-	if err != nil {
-		t.Fatalf("initRuntimeTools failed: %v", err)
-	}
-	defer rt.closeFn()
-
-	// Without a skills/ directory, attachSkills succeeds with no toolset.
-	if err := attachSkills(context.Background(), rt, ""); err != nil {
-		t.Fatalf("attachSkills (empty) failed: %v", err)
-	}
-	if len(rt.toolsets) != 0 {
-		t.Fatalf("toolsets = %d, want 0", len(rt.toolsets))
-	}
-
-	// Create a valid skill under skills/ and re-attach.
-	skillDir := filepath.Join(dir, "skills", "demo-skill")
-	if err := os.MkdirAll(skillDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	skillMD := "---\nname: demo-skill\ndescription: Demo skill for tests.\n---\n# Demo\n"
-	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := attachSkills(context.Background(), rt, ""); err != nil {
-		t.Fatalf("attachSkills (with skill) failed: %v", err)
-	}
-	if len(rt.toolsets) != 1 {
-		t.Fatalf("toolsets = %d, want 1", len(rt.toolsets))
-	}
-	list, err := rt.skills.List(context.Background())
-	if err != nil {
-		t.Fatalf("skills.List failed: %v", err)
-	}
-	if len(list) != 1 || list[0].Name != "demo-skill" {
-		t.Fatalf("skills = %+v, want demo-skill", list)
-	}
-}
-
 func TestAttachMCPReadsWorkspaceConfig(t *testing.T) {
 	dir := t.TempDir()
 	rt, err := initRuntimeTools(dir)
@@ -142,28 +101,14 @@ func TestAttachMCPReadsWorkspaceConfig(t *testing.T) {
 	}
 }
 
-func TestReservedToolNamesCoverBuiltinsAndSkills(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "skills", "demo"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	skill := "---\nname: demo\ndescription: Demo skill for tests.\n---\n\nDo nothing.\n"
-	if err := os.WriteFile(filepath.Join(dir, "skills", "demo", "SKILL.md"), []byte(skill), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rt, err := initRuntimeTools(dir)
+func TestReservedToolNamesCoverBuiltins(t *testing.T) {
+	rt, err := initRuntimeTools(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.closeFn() })
-	if err := attachSkills(t.Context(), rt, ""); err != nil {
-		t.Fatal(err)
-	}
-	names, err := reservedToolNames(t.Context(), rt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"read_file", "write_file", "run_shell", "load_skill"} {
+	names := reservedToolNames(rt)
+	for _, want := range []string{"read_file", "write_file", "run_shell"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("reserved %v missing %s", names, want)
 		}
@@ -227,26 +172,15 @@ func mcpRuntime(t *testing.T, tools string) *runtimeTools {
 }
 
 // TestRootOptionsCarryEveryToolAndToolset: the root agent gets the write and
-// shell tools next to the read tools, the Gemini web tools, and the toolsets.
+// shell tools next to the read tools, the Gemini web tools, and the MCP toolset.
 func TestRootOptionsCarryEveryToolAndToolset(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "skills", "demo"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	skill := "---\nname: demo\ndescription: Demo skill for tests.\n---\n\nDo nothing.\n"
-	if err := os.WriteFile(filepath.Join(dir, "skills", "demo", "SKILL.md"), []byte(skill), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	writeMCPConfig(t, dir, "greet")
 	rt, err := initRuntimeTools(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.closeFn() })
-	// The same order as main: skills first, so MCP reserves their names.
-	if err := attachSkills(t.Context(), rt, ""); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := attachMCP(t.Context(), rt, false); err != nil {
 		t.Fatal(err)
 	}
@@ -264,12 +198,12 @@ func TestRootOptionsCarryEveryToolAndToolset(t *testing.T) {
 			t.Errorf("root tools %v missing %s", names, want)
 		}
 	}
-	if len(opts.Toolsets) != 2 || !slices.Equal(opts.Toolsets, rt.toolsets) {
-		t.Errorf("root toolsets = %d, want the MCP and skills toolsets (%d)", len(opts.Toolsets), len(rt.toolsets))
+	if len(opts.Toolsets) != 1 || !slices.Equal(opts.Toolsets, rt.toolsets) {
+		t.Errorf("root toolsets = %d, want the MCP toolset (%d)", len(opts.Toolsets), len(rt.toolsets))
 	}
 
 	got := firstTurnTools(t, rt)
-	want := []string{"list_files", "edit_file", "read_file", "write_file", "run_shell", "greet", "list_skills", "load_skill", "load_skill_resource"}
+	want := []string{"list_files", "edit_file", "read_file", "write_file", "run_shell", "greet"}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("root tools = %v, want %v", got, want)

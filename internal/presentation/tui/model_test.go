@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -16,7 +14,7 @@ func TestHelpStatusAndUnknownCommand(t *testing.T) {
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
 		t.Fatal("help should not start the agent")
 	}
-	if !strings.Contains(m.Plain(), "/status") || !strings.Contains(m.Plain(), "/skills") {
+	if !strings.Contains(m.Plain(), "/status") {
 		t.Fatalf("help missing commands from transcript:\n%s", m.Plain())
 	}
 
@@ -31,55 +29,6 @@ func TestHelpStatusAndUnknownCommand(t *testing.T) {
 	if !strings.Contains(m.Plain(), "Unknown command") {
 		t.Fatalf("transcript:\n%s", m.Plain())
 	}
-}
-
-func TestSkillsCommandAndStatus(t *testing.T) {
-	t.Run("lists configured skills and includes them in status", func(t *testing.T) {
-		m := New(Deps{
-			Model:    "gemini-4-neon",
-			AuthInfo: "API key · Gemini API",
-			ListSkills: func(context.Context) ([]SkillInfo, error) {
-				return []SkillInfo{
-					{Name: "go-code-review", Description: "Review Go code carefully."},
-				}, nil
-			},
-		})
-
-		m.input.SetValue("/skills")
-		if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
-			t.Fatal("/skills should not start async agent command")
-		}
-		if !strings.Contains(m.Plain(), "go-code-review") || !strings.Contains(m.Plain(), "Review Go code carefully.") {
-			t.Fatalf("transcript missing skill info:\n%s", m.Plain())
-		}
-
-		m.input.SetValue("/status")
-		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		if !strings.Contains(m.Plain(), "skills (1) go-code-review") {
-			t.Fatalf("status missing skills summary:\n%s", m.Plain())
-		}
-	})
-
-	t.Run("handles empty skills and errors gracefully", func(t *testing.T) {
-		m := New(Deps{Model: "gemini-4-neon"})
-		m.input.SetValue("/skills")
-		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		if !strings.Contains(m.Plain(), "No skills loaded.") {
-			t.Fatalf("expected empty skills message:\n%s", m.Plain())
-		}
-
-		mErr := New(Deps{
-			Model: "gemini-4-neon",
-			ListSkills: func(context.Context) ([]SkillInfo, error) {
-				return nil, errors.New("broken SKILL.md")
-			},
-		})
-		mErr.input.SetValue("/skills")
-		mErr.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		if !strings.Contains(mErr.Plain(), "broken SKILL.md") {
-			t.Fatalf("expected error in transcript:\n%s", mErr.Plain())
-		}
-	})
 }
 
 func TestNoticesShownOnceAtStartupAndAfterTurns(t *testing.T) {

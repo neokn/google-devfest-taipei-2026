@@ -64,8 +64,7 @@ cp example.env .env
 
 ### TUI 操作
 - 直接輸入訊息並按 `Enter` 與 Gemini 對話
-- `/status`：檢視目前模型、認證方式與已載入的 skills
-- `/skills`：列出可用的 skills
+- `/status`：檢視目前模型與認證方式
 - `/help`：顯示指令列表
 - `/quit` 或 `Ctrl+C`：離開
 
@@ -76,7 +75,7 @@ cp example.env .env
 依 Explicit Architecture 分層：Core 不認得 ADK，Presentation 只透過 use case 和 Core 說話，`cmd/goost` 負責把 Infrastructure 接到 Core 的 port 上。
 
 ```text
-cmd/goost/main.go                           進入點，把各元件接起來（讀取 .env、flag、串接 skills 與 MCP、啟動 TUI、-p 或 --web）
+cmd/goost/main.go                           進入點，把各元件接起來（讀取 .env、flag、串接 MCP、啟動 TUI、-p 或 --web）
 
 internal/core/port/assistant/               Core 需要的 Assistant 介面與自有的 Event 型別（不依賴 ADK）
 internal/core/component/conversation/application/usecase/sendprompt/
@@ -86,7 +85,6 @@ internal/infrastructure/adk/agent.go        ADK llmagent + runner + session 核�
 internal/infrastructure/adk/web.go          ADK Developer Web UI（--web）的啟動參數，只綁 127.0.0.1
 internal/infrastructure/gemini/gemini.go    Gemini model 連線設定（Vertex AI ADC / API Key）
 internal/infrastructure/mcp/                讀取 .mcp.json，用 mcptoolset 接入 stdio / http / sse 的 MCP server（含 OAuth）
-internal/infrastructure/skills/             找出 SKILL.md 目錄，接上 ADK skilltoolset
 internal/infrastructure/sandbox/            限制在工作目錄內的檔案工具與 run_shell（os.Root 加作業系統 sandbox）
 internal/infrastructure/dotenv/dotenv.go    .env 載入
 
@@ -96,7 +94,6 @@ internal/presentation/tui/                  Bubble Tea 介面
 
 internal/archtest/                          架構測試：import 方向錯誤時 go test 會失敗
 
-skills/                                     範例 Agent Skills（commit-message、go-code-review）
 docs/                                       分階段講義，從 docs/README.md 開始
 ```
 

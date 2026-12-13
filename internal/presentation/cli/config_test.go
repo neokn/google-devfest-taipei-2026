@@ -24,7 +24,6 @@ func TestParseDefaultsAndEnv(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "from-gemini")
 	t.Setenv("GOOST_MODEL", "gemini-custom")
 	t.Setenv("GEMINI_MODEL", "ignored-when-goost-set")
-	t.Setenv("GOOST_SKILLS_DIR", "/tmp/skills")
 
 	cfg, err := Parse(nil)
 	if err != nil {
@@ -36,9 +35,6 @@ func TestParseDefaultsAndEnv(t *testing.T) {
 	if cfg.APIKey != "from-gemini" {
 		t.Fatalf("api key = %q", cfg.APIKey)
 	}
-	if cfg.SkillsDir != "/tmp/skills" {
-		t.Fatalf("skills dir = %q", cfg.SkillsDir)
-	}
 	if cfg.Prompt != "" || cfg.Web {
 		t.Fatalf("unexpected interactive defaults: %+v", cfg)
 	}
@@ -46,11 +42,10 @@ func TestParseDefaultsAndEnv(t *testing.T) {
 
 func TestParseFlagsOverrideEnv(t *testing.T) {
 	t.Setenv("GOOST_MODEL", "from-env")
-	t.Setenv("GOOST_SKILLS_DIR", "/env/skills")
 	t.Setenv("GOOGLE_API_KEY", "google-key")
 	t.Setenv("GEMINI_API_KEY", "gemini-key")
 
-	cfg, err := Parse([]string{"-p", "tighten errors", "--model", "gemini-flash-latest", "--skills", "/flag/skills"})
+	cfg, err := Parse([]string{"-p", "tighten errors", "--model", "gemini-flash-latest"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +54,6 @@ func TestParseFlagsOverrideEnv(t *testing.T) {
 	}
 	if cfg.Model != "gemini-flash-latest" {
 		t.Fatalf("model = %q", cfg.Model)
-	}
-	if cfg.SkillsDir != "/flag/skills" {
-		t.Fatalf("cfg = %+v", cfg)
 	}
 	if cfg.APIKey != "google-key" {
 		t.Fatalf("GOOGLE_API_KEY should win, got %q", cfg.APIKey)
@@ -158,7 +150,7 @@ func TestParseRejectsRemovedFlags(t *testing.T) {
 
 func TestUsageListsOnlyRealTUICommands(t *testing.T) {
 	u := Usage()
-	for _, cmd := range []string{"/skills", "/status", "/help", "/quit"} {
+	for _, cmd := range []string{"/status", "/help", "/quit"} {
 		if !strings.Contains(u, cmd) {
 			t.Errorf("Usage does not list %s", cmd)
 		}

@@ -19,12 +19,11 @@ const DefaultLocation = "global"
 
 // Config is the resolved runtime configuration.
 type Config struct {
-	Prompt    string
-	Model     string
-	Project   string
-	Location  string
-	APIKey    string
-	SkillsDir string
+	Prompt   string
+	Model    string
+	Project  string
+	Location string
+	APIKey   string
 	// Web starts the ADK developer web UI on 127.0.0.1:Port instead of the TUI.
 	Web  bool
 	Port int
@@ -60,7 +59,6 @@ func Parse(args []string) (Config, error) {
 	model := fs.String("model", "", "Gemini model name (env GOOST_MODEL or GEMINI_MODEL)")
 	project := fs.String("project", "", "GCP project ID for Vertex AI ADC (env GOOGLE_CLOUD_PROJECT)")
 	location := fs.String("location", "", "GCP location for Vertex AI ADC (env GOOGLE_CLOUD_LOCATION or GOOGLE_CLOUD_REGION, default global)")
-	skillsDir := fs.String("skills", "", "skills directory or path-list of directories (env GOOST_SKILLS_DIR)")
 	web := fs.Bool("web", false, "start the ADK developer web UI instead of the TUI")
 	port := fs.Int("port", DefaultWebPort, "port of the developer web UI")
 
@@ -83,15 +81,14 @@ func Parse(args []string) (Config, error) {
 	}
 
 	cfg := Config{
-		Prompt:    *prompt,
-		Model:     firstNonEmpty(*model, os.Getenv("GOOST_MODEL"), os.Getenv("GEMINI_MODEL"), DefaultModel),
-		Project:   firstNonEmpty(*project, os.Getenv("GOOGLE_CLOUD_PROJECT")),
-		Location:  firstNonEmpty(*location, os.Getenv("GOOGLE_CLOUD_LOCATION"), os.Getenv("GOOGLE_CLOUD_REGION"), DefaultLocation),
-		APIKey:    firstNonEmpty(os.Getenv("GOOGLE_API_KEY"), os.Getenv("GEMINI_API_KEY")),
-		SkillsDir: firstNonEmpty(*skillsDir, os.Getenv("GOOST_SKILLS_DIR")),
-		Web:       *web,
-		Port:      *port,
-		Args:      append([]string(nil), args...),
+		Prompt:   *prompt,
+		Model:    firstNonEmpty(*model, os.Getenv("GOOST_MODEL"), os.Getenv("GEMINI_MODEL"), DefaultModel),
+		Project:  firstNonEmpty(*project, os.Getenv("GOOGLE_CLOUD_PROJECT")),
+		Location: firstNonEmpty(*location, os.Getenv("GOOGLE_CLOUD_LOCATION"), os.Getenv("GOOGLE_CLOUD_REGION"), DefaultLocation),
+		APIKey:   firstNonEmpty(os.Getenv("GOOGLE_API_KEY"), os.Getenv("GEMINI_API_KEY")),
+		Web:      *web,
+		Port:     *port,
+		Args:     append([]string(nil), args...),
 	}
 	return cfg, nil
 }
@@ -111,7 +108,6 @@ Flags:
   --model string     Gemini model (default ` + DefaultModel + `)
   --project string   GCP project ID for Vertex AI with ADC (preferred when set)
   --location string  GCP location for Vertex AI (default ` + DefaultLocation + `)
-  --skills string    skills directory or path-list (default: ./skills, ./.agents/skills, ./.goost/skills)
   --web              open the ADK developer web UI on http://localhost:PORT
                      instead of the TUI (listens on 127.0.0.1 only)
   --port int         port of the web UI (default 9090)
@@ -122,7 +118,6 @@ Environment (ADC via Vertex AI takes precedence over API key):
   GOOGLE_CLOUD_LOCATION              GCP location (default ` + DefaultLocation + `)
   GOOGLE_API_KEY or GEMINI_API_KEY   fallback API key for the Gemini Developer API
   GOOST_MODEL or GEMINI_MODEL        model name
-  GOOST_SKILLS_DIR                   skills directory or path-list
 
 MCP servers are read once at startup from ./.mcp.json (Claude Code format:
 "mcpServers" with stdio, http or sse entries). The agent can read it but not
@@ -130,7 +125,7 @@ change it. An http server without an Authorization header signs in with OAuth
 in the browser at startup in the TUI and with --web (not with -p); tokens are
 kept in the system keychain on macOS and Windows, and in memory elsewhere.
 
-Inside the TUI: /skills, /status, /help, /quit.
+Inside the TUI: /status, /help, /quit.
 File tools stay inside the directory goost was started from.
 `)
 }
