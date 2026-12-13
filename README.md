@@ -6,6 +6,8 @@
 
 這個專案已經有一個可啟動的 Bubble Tea TUI，能透過 ADK `llmagent` + `runner` + `session` 與 Gemini 串流對話。講義共九個階段，帶你一步步把它擴充成完整的 Coding Agent。
 
+📊 簡報：[Speaker Deck](https://speakerdeck.com/neokn/google-devfest-taipei-2026-8468c85e-24e5-4f44-8053-ba69156190b4)
+
 ---
 
 ## 課程大綱
