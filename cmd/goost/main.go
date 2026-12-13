@@ -23,6 +23,9 @@ import (
 	"github.com/neokn/goost/internal/presentation/cli"
 	"github.com/neokn/goost/internal/presentation/tui"
 
+	"google.golang.org/genai"
+
+	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/geminitool"
@@ -284,9 +287,10 @@ func main() {
 
 	model := tui.New(tui.Deps{
 		Model:    cfg.Model,
+		Effort:   cfg.Effort,
 		AuthInfo: cfg.AuthSummary(),
-		NewSendPrompt: func(ctx context.Context) (*sendprompt.SendPrompt, error) {
-			return newSendPrompt(ctx, cfg, rt)
+		NewSendPrompt: func(ctx context.Context, s tui.Settings) (*sendprompt.SendPrompt, error) {
+			return newSendPrompt(ctx, withSettings(cfg, s), rt)
 		},
 		Reload:  reloader.BuildAndSwap,
 		Notices: func() []string { return append(append([]string(nil), mcpNotices...), rt.mcpProblems()...) },
@@ -318,18 +322,27 @@ func main() {
 	}
 }
 
-// subAgentOptions is what the sub-agents carry. The planner gets the read-only
+// withSettings returns cfg with the model and effort chosen by /model and
+// /effort; everything else (credentials, skills, MCP) stays as configured.
+func withSettings(cfg cli.Config, s tui.Settings) cli.Config {
+	cfg.Model, cfg.Effort = s.Model, s.Effort
+	return cfg
+}
+
+// subAgentOptions is what the sub-agents carry; every one of them thinks at
+// level. The planner gets the read-only
 // local tools plus every toolset (MCP and skills), so it cannot edit files or
 // run commands, but an MCP tool may still act on an external system. The
 // executor and implementer get every tool and toolset. The verifier gets only
 // the skills toolset (SkillToolsets), never MCP. All of them get the Gemini web
 // tools.
-func subAgentOptions(rt *runtimeTools) (adk.SubAgentOptions, error) {
+func subAgentOptions(rt *runtimeTools, level genai.ThinkingLevel) (adk.SubAgentOptions, error) {
 	readOnly, err := selectTools(rt.tools, readOnlyToolNames...)
 	if err != nil {
 		return adk.SubAgentOptions{}, err
 	}
 	return adk.SubAgentOptions{
+		ThinkingLevel: level,
 		ReadOnlyTools: readOnly,
 		Tools:         rt.tools,
 		Toolsets:      rt.toolsets,
@@ -355,7 +368,11 @@ func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (mod
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
-	subOpts, err := subAgentOptions(rt)
+	level, err := adk.ThinkingLevel(cfg.Effort)
+	if err != nil {
+		return nil, adk.Options{}, err
+	}
+	subOpts, err := subAgentOptions(rt, level)
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
@@ -364,10 +381,17 @@ func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (mod
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
-	return llm, adk.Options{
-		Instruction: adk.CoordinatorInstruction,
-		SubAgents:   subAgents,
-	}, nil
+	return llm, coordinatorOptions(level, subAgents), nil
+}
+
+// coordinatorOptions configures the root agent with the same thinking level
+// as its sub-agents, so an effort switch reaches every agent.
+func coordinatorOptions(level genai.ThinkingLevel, subAgents []adkagent.Agent) adk.Options {
+	return adk.Options{
+		Instruction:   adk.CoordinatorInstruction,
+		ThinkingLevel: level,
+		SubAgents:     subAgents,
+	}
 }
 
 func newAssistant(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*adk.Assistant, error) {

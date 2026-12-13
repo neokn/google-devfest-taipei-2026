@@ -4,16 +4,21 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/genai"
+
 	"google.golang.org/adk/v2/model"
 
 	"github.com/neokn/goost/internal/core/port/assistant"
 	"github.com/neokn/goost/internal/infrastructure/adk"
 	"github.com/neokn/goost/internal/infrastructure/adk/adktest"
+	"github.com/neokn/goost/internal/presentation/cli"
+	"github.com/neokn/goost/internal/presentation/tui"
 )
 
 // The test binary doubles as a stdio MCP server: with GOOST_MCP_TEST_TOOLS set
@@ -236,14 +241,28 @@ func TestReservedToolNamesIncludeADKTransferTool(t *testing.T) {
 // turn. It fails the test when any turn fails.
 func firstTurnTools(t *testing.T, rt *runtimeTools, target, member string) []string {
 	t.Helper()
+	_, req := firstTurn(t, rt, genai.ThinkingLevelHigh, target, member)
 	var seen []string
+	for name := range req.Tools {
+		seen = append(seen, name)
+	}
+	return seen
+}
+
+// firstTurn runs one user turn through the real wiring at thinking level: the
+// coordinator transfers to target, and it returns the coordinator's request
+// and the first request of the agent named member. It fails the test when any
+// turn fails or member never runs.
+func firstTurn(t *testing.T, rt *runtimeTools, level genai.ThinkingLevel, target, member string) (rootReq, memberReq *model.LLMRequest) {
+	t.Helper()
 	record := func(req *model.LLMRequest) (*model.LLMResponse, error) {
-		for name := range req.Tools {
-			seen = append(seen, name)
+		if memberReq == nil {
+			memberReq = req
 		}
 		return adktest.TextResponse("ok"), nil
 	}
-	transfer := func(*model.LLMRequest) (*model.LLMResponse, error) {
+	transfer := func(req *model.LLMRequest) (*model.LLMResponse, error) {
+		rootReq = req
 		return adktest.ToolCallResponse("t1", adk.TransferToolName, map[string]any{"agent_name": target}), nil
 	}
 	// The executor and the planner share the coordinator's model; workflow
@@ -253,7 +272,7 @@ func firstTurnTools(t *testing.T, rt *runtimeTools, target, member string) []str
 	if member == adk.ExecutorName || member == adk.PlannerName {
 		root.Steps = append(root.Steps, record)
 	}
-	opts, err := subAgentOptions(rt)
+	opts, err := subAgentOptions(rt, level)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,14 +286,49 @@ func firstTurnTools(t *testing.T, rt *runtimeTools, target, member string) []str
 	if err != nil {
 		t.Fatal(err)
 	}
-	ag, err := adk.New(t.Context(), root, adk.Options{Instruction: adk.CoordinatorInstruction, SubAgents: subs})
+	ag, err := adk.New(t.Context(), root, coordinatorOptions(level, subs))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ag.Send(t.Context(), "use greet", func(assistant.Event) error { return nil }); err != nil {
 		t.Fatalf("a turn through %s failed: %v", target, err)
 	}
-	return seen
+	if rootReq == nil || memberReq == nil {
+		t.Fatalf("a turn through %s never reached %s", target, member)
+	}
+	return rootReq, memberReq
+}
+
+// TestEffortReachesEveryAgent: the thinking level from /effort or --effort
+// must reach the coordinator and every agent that does the work, not only the
+// coordinator.
+func TestEffortReachesEveryAgent(t *testing.T) {
+	rt, err := initRuntimeTools(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.closeFn() })
+	level := func(req *model.LLMRequest) genai.ThinkingLevel {
+		if req.Config == nil || req.Config.ThinkingConfig == nil {
+			return ""
+		}
+		return req.Config.ThinkingConfig.ThinkingLevel
+	}
+	for _, c := range []struct{ target, member string }{
+		{adk.PlannerName, adk.PlannerName},
+		{adk.ExecutorName, adk.ExecutorName},
+		{adk.PlanAndReviewName, "plan_drafter"},
+		{adk.ParallelReviewName, "security_reviewer"},
+		{adk.ImplementAndVerifyName, "implementer"},
+	} {
+		rootReq, memberReq := firstTurn(t, rt, genai.ThinkingLevelMinimal, c.target, c.member)
+		if got := level(rootReq); got != genai.ThinkingLevelMinimal {
+			t.Errorf("coordinator thinking level = %q, want MINIMAL", got)
+		}
+		if got := level(memberReq); got != genai.ThinkingLevelMinimal {
+			t.Errorf("%s thinking level = %q, want MINIMAL", c.member, got)
+		}
+	}
 }
 
 // mcpRuntime connects a fake MCP server exposing tools in a fresh workspace.
@@ -390,5 +444,14 @@ func TestVerifierGetsSkillsButNotMCP(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("verifier tools = %v, want %v (skills but no MCP, no write_file or edit_file)", got, want)
+	}
+}
+
+func TestWithSettingsReplacesOnlyModelAndEffort(t *testing.T) {
+	cfg := cli.Config{Model: "gemini-a", Effort: "high", APIKey: "k", SkillsDir: "s"}
+	got := withSettings(cfg, tui.Settings{Model: "gemini-b", Effort: "low"})
+	want := cli.Config{Model: "gemini-b", Effort: "low", APIKey: "k", SkillsDir: "s"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("withSettings = %+v, want %+v", got, want)
 	}
 }

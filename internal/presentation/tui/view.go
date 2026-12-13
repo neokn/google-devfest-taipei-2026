@@ -45,7 +45,7 @@ func (m *Model) footer() string {
 }
 
 func (m *Model) statusBar() string {
-	left := dimStyle.Render(m.deps.Model) + "  " + dimStyle.Render("chat")
+	left := dimStyle.Render(m.settings.Model) + "  " + dimStyle.Render("effort "+m.settings.Effort) + "  " + dimStyle.Render("chat")
 	return statusStyle.Width(m.width).Render(left)
 }
 

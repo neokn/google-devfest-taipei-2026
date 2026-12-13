@@ -55,22 +55,28 @@ flowchart LR
 
 ## 關鍵設計與程式碼關聯
 
-### 1. 將 `/effort` 字串解析為 `genai.ThinkingLevel`
+### 1. 將 `/effort` 字串解析為 `genai.ThinkingLevel`：分兩層做
+
+archtest 不准 presentation（`tui`、`cli`）import `google.golang.org/...`，所以 TUI 裡不能出現 `genai.ThinkingLevel`。做法是拆成兩步：
 
 ```go
-func parseEffort(raw string) (genai.ThinkingLevel, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "minimal":
-		return genai.ThinkingLevelMinimal, nil
-	case "low":
-		return genai.ThinkingLevelLow, nil
-	case "medium":
-		return genai.ThinkingLevelMedium, nil
-	case "high":
-		return genai.ThinkingLevelHigh, nil
-	default:
-		return "", fmt.Errorf("unknown effort %q (choose: minimal, low, medium, high)", raw)
+// internal/presentation/cli：只認得名稱，TUI 與 --effort 共用
+var Efforts = []string{"minimal", "low", "medium", "high"}
+
+func ParseEffort(raw string) (string, error) {
+	e := strings.ToLower(strings.TrimSpace(raw))
+	if slices.Contains(Efforts, e) {
+		return e, nil
 	}
+	return "", fmt.Errorf("unknown effort %q (choose: %s)", raw, strings.Join(Efforts, ", "))
+}
+
+// internal/infrastructure/adk：名稱轉成 Gemini 的思考等級，只在這裡做一次
+var thinkingLevels = map[string]genai.ThinkingLevel{
+	"minimal": genai.ThinkingLevelMinimal,
+	"low":     genai.ThinkingLevelLow,
+	"medium":  genai.ThinkingLevelMedium,
+	"high":    genai.ThinkingLevelHigh,
 }
 ```
 
@@ -96,27 +102,33 @@ assistant, _ := adk.New(ctx, llm, adk.Options{
 
 ### 3. TUI 解析指令並重置快取讓下輪生效
 
-```go
-case strings.HasPrefix(text, "/model"):
-	arg := strings.TrimSpace(strings.TrimPrefix(text, "/model"))
-	if arg == "" {
-		m.addSystem("current model: " + m.model)
-		break
-	}
-	m.model = arg
-	m.resetSendPrompt() // 清空快取，下一則訊息以新模型重建
-	m.addSystem("switched model to " + arg)
+比對指令時要比對完整名稱：`strings.HasPrefix(text, "/model")` 會把 `/models` 也當成 `/model`。
 
-case strings.HasPrefix(text, "/effort"):
-	arg := strings.TrimSpace(strings.TrimPrefix(text, "/effort"))
-	if arg == "" {
-		m.addSystem("current effort: " + m.effort)
-		break
+```go
+// isCommand 只接受「指令本身」或「指令加空白再接參數」
+func isCommand(text, name string) bool {
+	return text == name || strings.HasPrefix(text, name+" ")
+}
+
+case isCommand(text, "/effort"):
+	m.setEffort(strings.TrimSpace(strings.TrimPrefix(text, "/effort")))
+
+func (m *Model) setEffort(raw string) {
+	effort, err := cli.ParseEffort(raw)
+	if err != nil {
+		// 先驗證：無效值只報錯，設定與已建好的 Assistant 都不動
+		m.addError(err.Error() + "; effort stays " + m.settings.Effort + ".")
+		return
 	}
-	// 驗證為 minimal / low / medium / high 後更新並重置快取
-	m.setEffort(arg)
-	m.resetSendPrompt()
+	if effort == m.settings.Effort {
+		return // 值沒變就不重置，免得平白丟掉對話
+	}
+	m.settings.Effort = effort
+	m.dropSendPrompt() // 清掉快取，下一則訊息以新設定重建（新的 Session）
+}
 ```
+
+`/model` 同理。送出訊息時把當下的 `settings` 交給 `NewSendPrompt(ctx, settings)` 工廠，`main` 再把它蓋回 `cli.Config` 的 `Model` 與 `Effort`。
 
 ---
 

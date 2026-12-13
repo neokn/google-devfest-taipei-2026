@@ -19,8 +19,10 @@ const DefaultLocation = "global"
 
 // Config is the resolved runtime configuration.
 type Config struct {
-	Prompt    string
-	Model     string
+	Prompt string
+	Model  string
+	// Effort is the thinking effort, one of Efforts.
+	Effort    string
 	Project   string
 	Location  string
 	APIKey    string
@@ -58,6 +60,7 @@ func Parse(args []string) (Config, error) {
 
 	prompt := fs.String("p", "", "run one prompt non-interactively and exit")
 	model := fs.String("model", "", "Gemini model name (env GOOST_MODEL or GEMINI_MODEL)")
+	effort := fs.String("effort", "", "thinking effort: minimal, low, medium or high (env GOOST_EFFORT)")
 	project := fs.String("project", "", "GCP project ID for Vertex AI ADC (env GOOGLE_CLOUD_PROJECT)")
 	location := fs.String("location", "", "GCP location for Vertex AI ADC (env GOOGLE_CLOUD_LOCATION or GOOGLE_CLOUD_REGION, default global)")
 	skillsDir := fs.String("skills", "", "skills directory or path-list of directories (env GOOST_SKILLS_DIR)")
@@ -82,9 +85,15 @@ func Parse(args []string) (Config, error) {
 		return Config{}, fmt.Errorf("--port %d is not a valid port\n%s", *port, Usage())
 	}
 
+	eff, err := ParseEffort(firstNonEmpty(*effort, os.Getenv("GOOST_EFFORT"), DefaultEffort))
+	if err != nil {
+		return Config{}, fmt.Errorf("%w\n%s", err, Usage())
+	}
+
 	cfg := Config{
 		Prompt:    *prompt,
 		Model:     firstNonEmpty(*model, os.Getenv("GOOST_MODEL"), os.Getenv("GEMINI_MODEL"), DefaultModel),
+		Effort:    eff,
 		Project:   firstNonEmpty(*project, os.Getenv("GOOGLE_CLOUD_PROJECT")),
 		Location:  firstNonEmpty(*location, os.Getenv("GOOGLE_CLOUD_LOCATION"), os.Getenv("GOOGLE_CLOUD_REGION"), DefaultLocation),
 		APIKey:    firstNonEmpty(os.Getenv("GOOGLE_API_KEY"), os.Getenv("GEMINI_API_KEY")),
@@ -109,6 +118,7 @@ Usage:
 Flags:
   -p string          run one prompt non-interactively and exit
   --model string     Gemini model (default ` + DefaultModel + `)
+  --effort string    thinking effort: minimal, low, medium, high (default ` + DefaultEffort + `)
   --project string   GCP project ID for Vertex AI with ADC (preferred when set)
   --location string  GCP location for Vertex AI (default ` + DefaultLocation + `)
   --skills string    skills directory or path-list (default: ./skills, ./.agents/skills, ./.goost/skills)
@@ -122,6 +132,7 @@ Environment (ADC via Vertex AI takes precedence over API key):
   GOOGLE_CLOUD_LOCATION              GCP location (default ` + DefaultLocation + `)
   GOOGLE_API_KEY or GEMINI_API_KEY   fallback API key for the Gemini Developer API
   GOOST_MODEL or GEMINI_MODEL        model name
+  GOOST_EFFORT                       thinking effort
   GOOST_SKILLS_DIR                   skills directory or path-list
 
 MCP servers are read once at startup from ./.mcp.json (Claude Code format:
@@ -130,7 +141,7 @@ change it. An http server without an Authorization header signs in with OAuth
 in the browser at startup in the TUI and with --web (not with -p); tokens are
 kept in the system keychain on macOS and Windows, and in memory elsewhere.
 
-Inside the TUI: /skills, /reload, /status, /help, /quit.
+Inside the TUI: /model, /effort, /skills, /reload, /status, /help, /quit.
 File tools stay inside the directory goost was started from.
 `)
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/neokn/goost/internal/core/component/conversation/application/usecase/sendprompt"
+	"github.com/neokn/goost/internal/presentation/cli"
 	"github.com/neokn/goost/internal/presentation/transcript"
 )
 
@@ -22,13 +24,24 @@ type SkillInfo struct {
 	Description string
 }
 
+// Settings are the model and thinking effort an assistant is built with.
+// /model and /effort change them; the next message rebuilds the assistant.
+type Settings struct {
+	Model string
+	// Effort is one of cli.Efforts.
+	Effort string
+}
+
 // Deps is everything the TUI needs from main.
 type Deps struct {
+	// Model and Effort are the settings at startup.
 	Model    string
+	Effort   string
 	AuthInfo string
-	// NewSendPrompt builds the send-prompt use case. It is called on the first
-	// prompt so the TUI can open before an API key is present.
-	NewSendPrompt func(ctx context.Context) (*sendprompt.SendPrompt, error)
+	// NewSendPrompt builds the send-prompt use case with the current settings.
+	// It is called on the first prompt, so the TUI can open before an API key
+	// is present, and again on the first prompt after /model or /effort.
+	NewSendPrompt func(ctx context.Context, s Settings) (*sendprompt.SendPrompt, error)
 	// Reload builds and verifies a new binary, returning its path to re-exec.
 	Reload func(ctx context.Context) (string, error)
 	// ListSkills returns currently available skills for /skills and /status.
@@ -57,6 +70,12 @@ type Model struct {
 	height       int
 	send         func(tea.Msg)
 
+	// settings are the current model and effort; only the UI goroutine
+	// changes them.
+	settings Settings
+
+	// mu guards sendPrompt, which the chat goroutine builds and /model and
+	// /effort drop.
 	mu         sync.Mutex
 	sendPrompt *sendprompt.SendPrompt
 }
@@ -84,6 +103,10 @@ func New(deps Deps) *Model {
 		input:  input,
 		vp:     viewport.New(80, 20),
 		spin:   sp,
+		settings: Settings{
+			Model:  deps.Model,
+			Effort: cmp.Or(deps.Effort, cli.DefaultEffort),
+		},
 	}
 	m.vp.MouseWheelEnabled = true
 	m.welcome()
@@ -105,7 +128,7 @@ func (m *Model) showNotices() {
 }
 
 func (m *Model) welcome() {
-	status := "Model " + m.deps.Model
+	status := "Model " + m.settings.Model + " · effort " + m.settings.Effort
 	if m.deps.AuthInfo != "" {
 		status += " · " + m.deps.AuthInfo
 	}
@@ -217,6 +240,10 @@ func (m *Model) submit() tea.Cmd {
 		m.showStatus()
 	case text == "/skills":
 		m.showSkills()
+	case isCommand(text, "/model"):
+		m.setModel(commandArg(text, "/model"))
+	case isCommand(text, "/effort"):
+		m.setEffort(commandArg(text, "/effort"))
 	case text == "/reload":
 		if m.deps.Reload == nil {
 			m.buf.Add(transcript.KindError, "", "Reload is not configured.")
@@ -234,7 +261,7 @@ func (m *Model) submit() tea.Cmd {
 }
 
 func (m *Model) showStatus() {
-	status := fmt.Sprintf("model %s\nauth %s", m.deps.Model, m.deps.AuthInfo)
+	status := fmt.Sprintf("model %s\neffort %s\nauth %s", m.settings.Model, m.settings.Effort, m.deps.AuthInfo)
 	if m.deps.ListSkills != nil {
 		list, err := m.deps.ListSkills(m.ctx)
 		if err != nil {
@@ -250,6 +277,61 @@ func (m *Model) showStatus() {
 		}
 	}
 	m.buf.Add(transcript.KindSystem, "", status)
+}
+
+// isCommand reports whether text is name alone or name followed by space and
+// an argument, so /model does not also match /models.
+func isCommand(text, name string) bool {
+	return text == name || strings.HasPrefix(text, name+" ")
+}
+
+// commandArg returns what follows the command name, trimmed.
+func commandArg(text, name string) string {
+	return strings.TrimSpace(strings.TrimPrefix(text, name))
+}
+
+// newContextNote is added to every switch: the next message builds a new
+// assistant, and with it a new session, so earlier turns are not carried over.
+const newContextNote = "It applies from the next message, which starts a new conversation context."
+
+func (m *Model) setModel(name string) {
+	switch {
+	case name == "":
+		m.buf.Add(transcript.KindSystem, "", fmt.Sprintf("model %s\nUsage: /model <model-name>", m.settings.Model))
+	case name == m.settings.Model:
+		m.buf.Add(transcript.KindSystem, "", "Model is already "+name+"; nothing changed.")
+	default:
+		m.settings.Model = name
+		m.dropSendPrompt()
+		m.buf.Add(transcript.KindSystem, "", "Switched model to "+name+". "+newContextNote)
+	}
+}
+
+func (m *Model) setEffort(raw string) {
+	if raw == "" {
+		m.buf.Add(transcript.KindSystem, "", fmt.Sprintf("effort %s\nUsage: /effort <%s>", m.settings.Effort, strings.Join(cli.Efforts, "|")))
+		return
+	}
+	effort, err := cli.ParseEffort(raw)
+	if err != nil {
+		m.buf.Add(transcript.KindError, "", err.Error()+"; effort stays "+m.settings.Effort+".")
+		return
+	}
+	if effort == m.settings.Effort {
+		m.buf.Add(transcript.KindSystem, "", "Effort is already "+effort+"; nothing changed.")
+		return
+	}
+	m.settings.Effort = effort
+	m.dropSendPrompt()
+	m.buf.Add(transcript.KindSystem, "", "Switched effort to "+effort+". "+newContextNote)
+}
+
+// dropSendPrompt discards the built assistant so the next message rebuilds it
+// with the current settings.
+func (m *Model) dropSendPrompt() {
+	m.mu.Lock()
+	m.sendPrompt = nil
+	m.mu.Unlock()
 }
 
 func (m *Model) showSkills() {
@@ -290,8 +372,9 @@ func (m *Model) startChat(text string) tea.Cmd {
 	m.busy = true
 	m.busyLabel = "thinking"
 	m.refresh()
+	settings := m.settings
 	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		uc, err := m.ensure()
+		uc, err := m.ensure(settings)
 		if err != nil {
 			return doneMsg{err: err}
 		}
@@ -305,7 +388,7 @@ func (m *Model) startChat(text string) tea.Cmd {
 	})
 }
 
-func (m *Model) ensure() (*sendprompt.SendPrompt, error) {
+func (m *Model) ensure(settings Settings) (*sendprompt.SendPrompt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.sendPrompt != nil {
@@ -314,7 +397,7 @@ func (m *Model) ensure() (*sendprompt.SendPrompt, error) {
 	if m.deps.NewSendPrompt == nil {
 		return nil, errors.New("no model is configured")
 	}
-	uc, err := m.deps.NewSendPrompt(m.ctx)
+	uc, err := m.deps.NewSendPrompt(m.ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -339,9 +422,11 @@ type reloadDoneMsg struct {
 }
 
 const helpText = `Commands
+  /model [name]    show or switch the model (starts a new conversation context)
+  /effort [level]  show or switch thinking effort: minimal, low, medium, high
   /skills          list available skills
   /reload          run go build, go vet, go test, then restart in place
-  /status          show the current model, auth, and skills configuration
+  /status          show the current model, effort, auth, and skills
   /help            show this help
   /quit            leave goost
 
