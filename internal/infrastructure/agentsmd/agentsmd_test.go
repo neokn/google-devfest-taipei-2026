@@ -114,3 +114,19 @@ func TestLoadRejectsSymlinkEscape(t *testing.T) {
 		t.Fatal("secret leaked into the loaded content")
 	}
 }
+
+// A symlink that stays inside the workspace is refused too: it could point
+// AGENTS.md at a git-ignored .env.
+func TestLoadRejectsSymlinkInsideWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("API_KEY=TOP-SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".env", filepath.Join(ws, FileName)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	got, err := Load(openRoot(t, ws))
+	if err == nil || strings.Contains(got, "TOP-SECRET") {
+		t.Fatalf("Load followed an in-workspace symlink: %q, %v", got, err)
+	}
+}

@@ -22,15 +22,25 @@ const MaxBytes = 32 * 1024
 // TruncatedMarker ends the content when the file is longer than MaxBytes.
 const TruncatedMarker = "\n\n[AGENTS.md truncated at 32 KB]"
 
-// Load reads AGENTS.md through root, so a symlink that points outside the
-// workspace is refused rather than followed. A missing or blank file is not an
-// error and returns "". Content past MaxBytes is cut at a UTF-8 boundary and
+// Load reads AGENTS.md through root and refuses anything but a regular file,
+// so a symlink, inside or outside the workspace, is never followed. A missing
+// or blank file is not an error and returns "". Content past MaxBytes is cut at a UTF-8 boundary and
 // ends with TruncatedMarker.
 func Load(root *os.Root) (string, error) {
-	f, err := root.Open(FileName)
+	// os.Root still follows a symlink that stays inside the workspace, so a
+	// cloned repo could ship AGENTS.md -> .env and put the user's secrets in
+	// every model turn. Only a regular file is read.
+	info, err := root.Lstat(FileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", FileName, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("read %s: not a regular file (%s)", FileName, info.Mode().Type())
+	}
+	f, err := root.Open(FileName)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", FileName, err)
 	}
