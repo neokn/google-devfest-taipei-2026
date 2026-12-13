@@ -84,7 +84,6 @@ internal/core/component/conversation/application/usecase/sendprompt/
 internal/infrastructure/adk/agent.go        ADK llmagent + runner + session 核心迴圈，把 ADK 事件轉成 Core 的 Event
 internal/infrastructure/adk/web.go          ADK Developer Web UI（--web）的啟動參數，只綁 127.0.0.1
 internal/infrastructure/gemini/gemini.go    Gemini model 連線設定（Vertex AI ADC / API Key）
-internal/infrastructure/sandbox/            限制在工作目錄內的檔案工具與 run_shell（os.Root 加作業系統 sandbox）
 internal/infrastructure/dotenv/dotenv.go    .env 載入
 
 internal/presentation/cli/                  flag 與環境變數解析、-p 單次模式

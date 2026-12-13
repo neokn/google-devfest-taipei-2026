@@ -15,7 +15,6 @@ import (
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
-	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"github.com/neokn/goost/internal/core/port/assistant"
@@ -27,20 +26,11 @@ const AppName = "goost"
 const defaultInstruction = `You are goost, a helpful coding assistant running inside the terminal.
 Be concise, clear, and accurate.`
 
-// Instruction is the root agent's instruction in the real app: goost holds every
-// tool itself and says what each one may touch.
-const Instruction = `You are goost, a coding assistant running inside the terminal.
-File tools (list_files, read_file, write_file, edit_file) work only inside the workspace.
-run_shell may read outside it, except home dot directories such as ~/.ssh, but writes only to the workspace and temp directories.
-Git-ignored .env files are off limits to every tool, and .mcp.json is read-only.
-google_search and url_context, when available, look things up on the web.
-Call local tools as needed, and report verified results concisely.`
-
-// Options configures optional capabilities on the ADK agent.
+// Options configures the ADK agent. Zero values select the defaults: the
+// built-in instruction and ThinkingLevelHigh.
 type Options struct {
 	Instruction   string
 	ThinkingLevel genai.ThinkingLevel
-	Tools         []tool.Tool
 }
 
 // Assistant is a long-lived ADK runner around one LLM agent.
@@ -79,7 +69,6 @@ func NewRootAgent(llm model.LLM, opts Options) (adkagent.Agent, error) {
 				ThinkingLevel: thinkingLevel,
 			},
 		},
-		Tools: opts.Tools,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create agent: %w", err)

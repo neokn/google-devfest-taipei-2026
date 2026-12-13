@@ -9,11 +9,8 @@ import (
 
 	"google.golang.org/genai"
 
-	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
-	"google.golang.org/adk/v2/tool"
-	"google.golang.org/adk/v2/tool/functiontool"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"github.com/neokn/goost/internal/core/component/conversation/application/usecase/sendprompt"
@@ -23,8 +20,10 @@ import (
 
 func TestSendBasicChat(t *testing.T) {
 	var gotThinking genai.ThinkingLevel
+	var gotTools map[string]any
 	llm := &adktest.ScriptedLLM{Steps: []adktest.Step{
 		func(req *model.LLMRequest) (*model.LLMResponse, error) {
+			gotTools = req.Tools
 			if req.Config != nil && req.Config.ThinkingConfig != nil {
 				gotThinking = req.Config.ThinkingConfig.ThinkingLevel
 			}
@@ -53,6 +52,9 @@ func TestSendBasicChat(t *testing.T) {
 	if gotThinking != genai.ThinkingLevelHigh {
 		t.Fatalf("thinking level = %q, want %q", gotThinking, genai.ThinkingLevelHigh)
 	}
+	if len(gotTools) != 0 {
+		t.Fatalf("root agent offered tools %v, want none", gotTools)
+	}
 	if ad.ModelName() != "scripted-llm" {
 		t.Fatalf("model = %s", ad.ModelName())
 	}
@@ -68,72 +70,6 @@ func TestSendStopsOnYieldError(t *testing.T) {
 	boom := errors.New("yield failed")
 	if err := ad.Send(context.Background(), "hi", func(assistant.Event) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
-	}
-}
-
-type echoArgs struct {
-	Msg string `json:"msg"`
-}
-
-type echoResult struct {
-	Echo string `json:"echo"`
-}
-
-// TestSendTranslatesToolRoundTrip drives a real ADK function tool through Send and checks
-// the Core sees call, result and final reply as vendor-free events, in order.
-func TestSendTranslatesToolRoundTrip(t *testing.T) {
-	echo, err := functiontool.New(functiontool.Config{
-		Name:        "echo",
-		Description: "Echo the message back.",
-	}, func(_ adkagent.Context, args echoArgs) (echoResult, error) {
-		return echoResult{Echo: args.Msg}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	llm := &adktest.ScriptedLLM{Steps: []adktest.Step{
-		func(*model.LLMRequest) (*model.LLMResponse, error) {
-			return adktest.ToolCallResponse("c1", "echo", map[string]any{"msg": "hi"}), nil
-		},
-		func(*model.LLMRequest) (*model.LLMResponse, error) { return adktest.TextResponse("all done"), nil },
-	}}
-	ad, err := New(context.Background(), llm, Options{Tools: []tool.Tool{echo}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var events []assistant.Event
-	err = ad.Send(context.Background(), "say hi", func(ev assistant.Event) error {
-		events = append(events, ev)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var callAt, resultAt, finalAt = -1, -1, -1
-	for i, ev := range events {
-		switch {
-		case len(ev.ToolCalls) > 0:
-			callAt = i
-			want := []assistant.ToolCall{{Name: "echo", Args: map[string]any{"msg": "hi"}}}
-			if !reflect.DeepEqual(ev.ToolCalls, want) {
-				t.Fatalf("tool calls = %#v, want %#v", ev.ToolCalls, want)
-			}
-		case len(ev.ToolResults) > 0:
-			resultAt = i
-			if len(ev.ToolResults) != 1 || ev.ToolResults[0].Name != "echo" {
-				t.Fatalf("tool results = %#v", ev.ToolResults)
-			}
-			if got := ev.ToolResults[0].Response["echo"]; got != "hi" {
-				t.Fatalf("tool response = %#v, want echo=hi", ev.ToolResults[0].Response)
-			}
-		case !ev.Partial && ev.Text == "all done":
-			finalAt = i
-		}
-	}
-	if callAt < 0 || resultAt < 0 || finalAt < 0 || !(callAt < resultAt && resultAt < finalAt) {
-		t.Fatalf("want call < result < final, got %d, %d, %d in %#v", callAt, resultAt, finalAt, events)
 	}
 }
 

@@ -7,86 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	"github.com/neokn/goost/internal/core/component/conversation/application/usecase/sendprompt"
 	"github.com/neokn/goost/internal/infrastructure/adk"
 	"github.com/neokn/goost/internal/infrastructure/dotenv"
 	"github.com/neokn/goost/internal/infrastructure/gemini"
-	"github.com/neokn/goost/internal/infrastructure/sandbox"
 	"github.com/neokn/goost/internal/presentation/cli"
 	"github.com/neokn/goost/internal/presentation/tui"
 
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/adk/v2/tool"
-	"google.golang.org/adk/v2/tool/geminitool"
 )
-
-var defaultAllowedBins = map[string]bool{
-	"git":   true,
-	"go":    true,
-	"gofmt": true,
-	"ls":    true,
-	"cat":   true,
-	"head":  true,
-	"tail":  true,
-	"wc":    true,
-	"grep":  true,
-	"rg":    true,
-	"find":  true,
-	"sort":  true,
-	"uniq":  true,
-	"diff":  true,
-	"sed":   true,
-	"awk":   true,
-	"tr":    true,
-	"cut":   true,
-	"pwd":   true,
-	"env":   true,
-}
-
-type runtimeTools struct {
-	tools   []tool.Tool
-	closeFn func() error
-}
-
-func initRuntimeTools(workDir string) (*runtimeTools, error) {
-	sb, err := sandbox.Open(workDir)
-	if err != nil {
-		return nil, err
-	}
-
-	wsTools, err := sb.WorkspaceTools()
-	if err != nil {
-		_ = sb.Close()
-		return nil, err
-	}
-
-	fileTools, err := sb.FileTools()
-	if err != nil {
-		_ = sb.Close()
-		return nil, err
-	}
-
-	shellTool, err := sb.ShellTool(defaultAllowedBins)
-	if err != nil {
-		_ = sb.Close()
-		return nil, err
-	}
-
-	// list_files and edit_file (WorkspaceTools), read_file and write_file (FileTools),
-	// and run_shell, all sharing the sandbox's single os.Root.
-	combined := make([]tool.Tool, 0, len(wsTools)+len(fileTools)+1)
-	combined = append(combined, wsTools...)
-	combined = append(combined, fileTools...)
-	combined = append(combined, shellTool)
-
-	return &runtimeTools{
-		tools:   combined,
-		closeFn: sb.Close,
-	}, nil
-}
 
 func main() {
 	if err := dotenv.Load("."); err != nil {
@@ -106,17 +37,8 @@ func main() {
 
 	ctx := context.Background()
 
-	// The current launch directory is the workspace: file tools stay inside it, and
-	// shell commands may write only there and to temp (see sandbox.Policy).
-	rt, err := initRuntimeTools(".")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err.Error())
-		os.Exit(1)
-	}
-	defer func() { _ = rt.closeFn() }()
-
 	if cfg.Prompt != "" {
-		uc, err := newSendPrompt(ctx, cfg, rt)
+		uc, err := newSendPrompt(ctx, cfg)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
@@ -125,9 +47,8 @@ func main() {
 	}
 
 	if cfg.Web {
-		if err := serveWeb(cfg, rt); err != nil {
+		if err := serveWeb(cfg); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
-			_ = rt.closeFn()
 			os.Exit(1)
 		}
 		return
@@ -137,7 +58,7 @@ func main() {
 		Model:    cfg.Model,
 		AuthInfo: cfg.AuthSummary(),
 		NewSendPrompt: func(ctx context.Context) (*sendprompt.SendPrompt, error) {
-			return newSendPrompt(ctx, cfg, rt)
+			return newSendPrompt(ctx, cfg)
 		},
 	})
 	if err := tui.Run(model); err != nil {
@@ -146,23 +67,10 @@ func main() {
 	}
 }
 
-// webTools are the Gemini built-in tools the root agent carries next to its own.
-func webTools() []tool.Tool {
-	return []tool.Tool{geminitool.GoogleSearch{}, geminitool.UrlContext{}}
-}
-
-// rootOptions is what the root agent carries: every local tool (list_files,
-// read_file, write_file, edit_file, run_shell) and the Gemini web tools.
-func rootOptions(rt *runtimeTools) adk.Options {
-	return adk.Options{
-		Instruction: adk.Instruction,
-		Tools:       slices.Concat(rt.tools, webTools()),
-	}
-}
-
 // rootAgentInputs builds the model and the root agent options shared by the
-// TUI, -p and the web UI.
-func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (model.LLM, adk.Options, error) {
+// TUI, -p and the web UI. The root agent has no tools and uses the adk
+// package's default instruction.
+func rootAgentInputs(ctx context.Context, cfg cli.Config) (model.LLM, adk.Options, error) {
 	llm, err := gemini.New(ctx, gemini.Config{
 		Model:    cfg.Model,
 		Project:  cfg.Project,
@@ -172,11 +80,11 @@ func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (mod
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
-	return llm, rootOptions(rt), nil
+	return llm, adk.Options{}, nil
 }
 
-func newAssistant(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*adk.Assistant, error) {
-	llm, opts, err := rootAgentInputs(ctx, cfg, rt)
+func newAssistant(ctx context.Context, cfg cli.Config) (*adk.Assistant, error) {
+	llm, opts, err := rootAgentInputs(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +92,10 @@ func newAssistant(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*adk.A
 }
 
 // serveWeb runs the ADK developer web UI until Ctrl-C.
-func serveWeb(cfg cli.Config, rt *runtimeTools) error {
+func serveWeb(cfg cli.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	llm, opts, err := rootAgentInputs(ctx, cfg, rt)
+	llm, opts, err := rootAgentInputs(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -199,8 +107,8 @@ func serveWeb(cfg cli.Config, rt *runtimeTools) error {
 }
 
 // newSendPrompt wires the ADK adapter behind the send-prompt use case.
-func newSendPrompt(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*sendprompt.SendPrompt, error) {
-	adapter, err := newAssistant(ctx, cfg, rt)
+func newSendPrompt(ctx context.Context, cfg cli.Config) (*sendprompt.SendPrompt, error) {
+	adapter, err := newAssistant(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

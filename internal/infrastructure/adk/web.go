@@ -13,15 +13,15 @@ import (
 )
 
 // webWriteTimeout bounds one streamed reply. ADK's defaults (15s for the
-// server, 2m for SSE) cut off long agent turns with many tool calls.
+// server, 2m for SSE) cut off long agent turns.
 const webWriteTimeout = "15m"
 
 // WebArgs are the ADK launcher arguments for the developer web UI on port:
 // the REST API under /api and the UI at /, both on 127.0.0.1 only, because
-// the API is unauthenticated and the agent can run shell commands. The UI's
-// origin and its backend URL are derived from the same port so CORS matches.
-// ADK's origin guard then refuses requests whose Host or Origin is not this
-// origin, which stops DNS rebinding and cross-site requests from web pages.
+// the API is unauthenticated. The UI's origin and its backend URL are derived
+// from the same port so CORS matches. ADK's origin guard then refuses requests
+// whose Host or Origin is not this origin, which stops DNS rebinding and
+// cross-site requests from web pages.
 // The debug API is on: it feeds the UI's Traces and agent graph panels, and
 // shows nothing a local caller of the run API could not already see.
 func WebArgs(port int) []string {

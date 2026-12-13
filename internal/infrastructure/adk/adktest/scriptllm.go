@@ -68,22 +68,6 @@ func TextResponse(text string) *model.LLMResponse {
 	}
 }
 
-// ToolCallResponse is a model turn that invokes one function.
-func ToolCallResponse(id, name string, args map[string]any) *model.LLMResponse {
-	return &model.LLMResponse{
-		Content: &genai.Content{
-			Role: genai.RoleModel,
-			Parts: []*genai.Part{{
-				FunctionCall: &genai.FunctionCall{
-					ID:   id,
-					Name: name,
-					Args: args,
-				},
-			}},
-		},
-	}
-}
-
 // ProposalID finds the id field of a propose_edit function response in req.
 func ProposalID(req *model.LLMRequest) string {
 	if req == nil {

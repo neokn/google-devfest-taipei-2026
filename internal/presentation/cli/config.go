@@ -96,7 +96,7 @@ func Parse(args []string) (Config, error) {
 // Usage is the help text printed for -h and unknown flags.
 func Usage() string {
 	return strings.TrimSpace(`
-goost is a terminal coding assistant that works in the directory you start it from.
+goost is a terminal coding assistant powered by Gemini and Google ADK Go.
 
 Usage:
   goost                              start the interactive TUI
@@ -120,7 +120,6 @@ Environment (ADC via Vertex AI takes precedence over API key):
   GOOST_MODEL or GEMINI_MODEL        model name
 
 Inside the TUI: /status, /help, /quit.
-File tools stay inside the directory goost was started from.
 `)
 }
 

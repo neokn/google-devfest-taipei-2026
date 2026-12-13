@@ -61,7 +61,6 @@ var rules = []rule{
 				modulePath + "/internal/infrastructure",
 				modulePath + "/internal/core/port",
 				"google.golang.org",
-				"mvdan.cc",
 			} {
 				if under(imp, banned) {
 					return "presentation must not import " + banned + "/**"
@@ -143,7 +142,6 @@ func TestRuleChecks(t *testing.T) {
 		{"presentation", modulePath + "/internal/core/port/assistant", false},
 		{"presentation", "google.golang.org/genai", false},
 		{"presentation", "google.golang.org/adk/v2/tool", false},
-		{"presentation", "mvdan.cc/sh/v3/syntax", false},
 		{"infrastructure", "os", true},
 		{"infrastructure", "google.golang.org/genai", true},
 		{"infrastructure", modulePath + "/internal/core/port/assistant", true},
