@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "twinkle-hub": {
+      "url": "https://api.twinkleai.tw/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${TWINKLE_API_KEY}"
+      }
+    }
+  }
+}
