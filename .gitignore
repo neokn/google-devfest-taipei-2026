@@ -4,3 +4,4 @@ dist/
 .env
 *.out
 coverage/
+.mcp.json
