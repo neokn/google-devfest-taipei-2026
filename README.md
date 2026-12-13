@@ -75,7 +75,7 @@ cp example.env .env
 依 Explicit Architecture 分層：Core 不認得 ADK，Presentation 只透過 use case 和 Core 說話，`cmd/goost` 負責把 Infrastructure 接到 Core 的 port 上。
 
 ```text
-cmd/goost/main.go                           進入點，把各元件接起來（讀取 .env、flag、串接 MCP、啟動 TUI、-p 或 --web）
+cmd/goost/main.go                           進入點，把各元件接起來（讀取 .env、flag、啟動 TUI、-p 或 --web）
 
 internal/core/port/assistant/               Core 需要的 Assistant 介面與自有的 Event 型別（不依賴 ADK）
 internal/core/component/conversation/application/usecase/sendprompt/
@@ -84,7 +84,6 @@ internal/core/component/conversation/application/usecase/sendprompt/
 internal/infrastructure/adk/agent.go        ADK llmagent + runner + session 核心迴圈，把 ADK 事件轉成 Core 的 Event
 internal/infrastructure/adk/web.go          ADK Developer Web UI（--web）的啟動參數，只綁 127.0.0.1
 internal/infrastructure/gemini/gemini.go    Gemini model 連線設定（Vertex AI ADC / API Key）
-internal/infrastructure/mcp/                讀取 .mcp.json，用 mcptoolset 接入 stdio / http / sse 的 MCP server（含 OAuth）
 internal/infrastructure/sandbox/            限制在工作目錄內的檔案工具與 run_shell（os.Root 加作業系統 sandbox）
 internal/infrastructure/dotenv/dotenv.go    .env 載入
 

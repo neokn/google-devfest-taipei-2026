@@ -23,10 +23,6 @@ type Deps struct {
 	// NewSendPrompt builds the send-prompt use case. It is called on the first
 	// prompt so the TUI can open before an API key is present.
 	NewSendPrompt func(ctx context.Context) (*sendprompt.SendPrompt, error)
-	// Notices returns startup and runtime notices, such as MCP servers that
-	// failed or were skipped. The list only grows; each entry is shown once,
-	// at startup or after the turn that added it.
-	Notices func() []string
 }
 
 // Model is the Bubble Tea model for the chat screen.
@@ -35,16 +31,15 @@ type Model struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	input        textinput.Model
-	vp           viewport.Model
-	spin         spinner.Model
-	buf          transcript.Buffer
-	busy         bool
-	busyLabel    string
-	noticesShown int
-	width        int
-	height       int
-	send         func(tea.Msg)
+	input     textinput.Model
+	vp        viewport.Model
+	spin      spinner.Model
+	buf       transcript.Buffer
+	busy      bool
+	busyLabel string
+	width     int
+	height    int
+	send      func(tea.Msg)
 
 	mu         sync.Mutex
 	sendPrompt *sendprompt.SendPrompt
@@ -73,21 +68,8 @@ func New(deps Deps) *Model {
 	}
 	m.vp.MouseWheelEnabled = true
 	m.welcome()
-	m.showNotices()
 	m.refresh()
 	return m
-}
-
-// showNotices adds the notices that appeared since the last call.
-func (m *Model) showNotices() {
-	if m.deps.Notices == nil {
-		return
-	}
-	all := m.deps.Notices()
-	for _, n := range all[min(m.noticesShown, len(all)):] {
-		m.buf.Add(transcript.KindSystem, "", n)
-	}
-	m.noticesShown = max(m.noticesShown, len(all))
 }
 
 func (m *Model) welcome() {
@@ -137,7 +119,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.buf.Add(transcript.KindError, "", msg.err.Error())
 		}
-		m.showNotices()
 		m.refresh()
 		return m, nil
 	case tea.KeyMsg:
