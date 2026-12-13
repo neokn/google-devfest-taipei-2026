@@ -14,6 +14,7 @@ import (
 
 	"github.com/neokn/goost/internal/core/component/conversation/application/usecase/sendprompt"
 	"github.com/neokn/goost/internal/infrastructure/adk"
+	"github.com/neokn/goost/internal/infrastructure/agentsmd"
 	"github.com/neokn/goost/internal/infrastructure/dotenv"
 	"github.com/neokn/goost/internal/infrastructure/gemini"
 	"github.com/neokn/goost/internal/infrastructure/gotoolchain"
@@ -23,6 +24,7 @@ import (
 	"github.com/neokn/goost/internal/presentation/cli"
 	"github.com/neokn/goost/internal/presentation/tui"
 
+	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/geminitool"
@@ -61,7 +63,12 @@ type runtimeTools struct {
 	skillToolsets []tool.Toolset
 	skills        *skills.Catalog
 	mcp           *mcp.Toolset
-	closeFn       func() error
+	// agentsMD is the workspace's AGENTS.md, read once at startup through the
+	// sandbox's os.Root; empty when there is none or it could not be read.
+	agentsMD string
+	// agentsMDNotice says why AGENTS.md was not loaded when reading it failed.
+	agentsMDNotice string
+	closeFn        func() error
 }
 
 func initRuntimeTools(workDir string) (*runtimeTools, error) {
@@ -95,10 +102,20 @@ func initRuntimeTools(workDir string) (*runtimeTools, error) {
 	combined = append(combined, fileTools...)
 	combined = append(combined, shellTool)
 
+	// A broken AGENTS.md (a symlink out of the workspace, a directory) never
+	// stops goost: it starts without the project rules and says why.
+	rules, err := agentsmd.Load(sb.Root())
+	var notice string
+	if err != nil {
+		notice = "AGENTS.md not loaded: " + err.Error()
+	}
+
 	return &runtimeTools{
-		workDir: sb.Dir(),
-		tools:   combined,
-		closeFn: sb.Close,
+		workDir:        sb.Dir(),
+		tools:          combined,
+		agentsMD:       rules,
+		agentsMDNotice: notice,
+		closeFn:        sb.Close,
 	}, nil
 }
 
@@ -250,6 +267,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
 	}
+	startupNotices := mcpNotices
+	if rt.agentsMDNotice != "" {
+		startupNotices = append([]string{rt.agentsMDNotice}, mcpNotices...)
+	}
 
 	if cfg.Prompt != "" {
 		uc, err := newSendPrompt(ctx, cfg, rt)
@@ -257,7 +278,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
 		}
-		for _, n := range mcpNotices {
+		for _, n := range startupNotices {
 			fmt.Fprintln(os.Stderr, n)
 		}
 		code := cli.RunPrompt(ctx, uc, cfg.Prompt, os.Stdout, os.Stderr)
@@ -268,7 +289,7 @@ func main() {
 	}
 
 	if cfg.Web {
-		if err := serveWeb(cfg, rt, mcpNotices); err != nil {
+		if err := serveWeb(cfg, rt, startupNotices); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			_ = rt.closeFn()
 			os.Exit(1)
@@ -288,8 +309,9 @@ func main() {
 		NewSendPrompt: func(ctx context.Context) (*sendprompt.SendPrompt, error) {
 			return newSendPrompt(ctx, cfg, rt)
 		},
-		Reload:  reloader.BuildAndSwap,
-		Notices: func() []string { return append(append([]string(nil), mcpNotices...), rt.mcpProblems()...) },
+		Reload:         reloader.BuildAndSwap,
+		AgentsMDLoaded: rt.agentsMD != "",
+		Notices:        func() []string { return append(append([]string(nil), startupNotices...), rt.mcpProblems()...) },
 		ListSkills: func(ctx context.Context) ([]tui.SkillInfo, error) {
 			if rt.skills == nil {
 				return nil, nil
@@ -318,7 +340,8 @@ func main() {
 	}
 }
 
-// subAgentOptions is what the sub-agents carry. The planner gets the read-only
+// subAgentOptions is what the sub-agents carry. The planner and the executor
+// also get the project rules from AGENTS.md. The planner gets the read-only
 // local tools plus every toolset (MCP and skills), so it cannot edit files or
 // run commands, but an MCP tool may still act on an external system. The
 // executor and implementer get every tool and toolset. The verifier gets only
@@ -330,11 +353,12 @@ func subAgentOptions(rt *runtimeTools) (adk.SubAgentOptions, error) {
 		return adk.SubAgentOptions{}, err
 	}
 	return adk.SubAgentOptions{
-		ReadOnlyTools: readOnly,
-		Tools:         rt.tools,
-		Toolsets:      rt.toolsets,
-		SkillToolsets: rt.skillToolsets,
-		WebTools:      webTools(),
+		ProjectInstructions: rt.agentsMD,
+		ReadOnlyTools:       readOnly,
+		Tools:               rt.tools,
+		Toolsets:            rt.toolsets,
+		SkillToolsets:       rt.skillToolsets,
+		WebTools:            webTools(),
 	}, nil
 }
 
@@ -364,10 +388,17 @@ func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (mod
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
-	return llm, adk.Options{
-		Instruction: adk.CoordinatorInstruction,
-		SubAgents:   subAgents,
-	}, nil
+	return llm, coordinatorOptions(rt, subAgents), nil
+}
+
+// coordinatorOptions configures the root agent: the coordinator instruction,
+// the project rules from AGENTS.md after it, and the sub-agents.
+func coordinatorOptions(rt *runtimeTools, subAgents []adkagent.Agent) adk.Options {
+	return adk.Options{
+		Instruction:         adk.CoordinatorInstruction,
+		ProjectInstructions: rt.agentsMD,
+		SubAgents:           subAgents,
+	}
 }
 
 func newAssistant(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*adk.Assistant, error) {

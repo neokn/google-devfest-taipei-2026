@@ -392,3 +392,53 @@ func TestVerifierGetsSkillsButNotMCP(t *testing.T) {
 		t.Errorf("verifier tools = %v, want %v (skills but no MCP, no write_file or edit_file)", got, want)
 	}
 }
+
+func TestInitRuntimeToolsLoadsAgentsMD(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("- rule\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := initRuntimeTools(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rt.closeFn() }()
+	if rt.agentsMD != "- rule" || rt.agentsMDNotice != "" {
+		t.Fatalf("agentsMD = %q, notice = %q", rt.agentsMD, rt.agentsMDNotice)
+	}
+	subOpts, err := subAgentOptions(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subOpts.ProjectInstructions != "- rule" {
+		t.Fatalf("sub-agents get %q", subOpts.ProjectInstructions)
+	}
+	if got := coordinatorOptions(rt, nil).ProjectInstructions; got != "- rule" {
+		t.Fatalf("coordinator gets %q", got)
+	}
+}
+
+// An AGENTS.md that escapes the workspace does not stop startup: goost runs
+// without project rules and reports why.
+func TestInitRuntimeToolsReportsUnreadableAgentsMD(t *testing.T) {
+	base := t.TempDir()
+	secret := filepath.Join(base, "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOP-SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(base, "ws")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(ws, "AGENTS.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rt, err := initRuntimeTools(ws)
+	if err != nil {
+		t.Fatalf("startup failed: %v", err)
+	}
+	defer func() { _ = rt.closeFn() }()
+	if rt.agentsMD != "" || !strings.Contains(rt.agentsMDNotice, "AGENTS.md not loaded") {
+		t.Fatalf("agentsMD = %q, notice = %q", rt.agentsMD, rt.agentsMDNotice)
+	}
+}

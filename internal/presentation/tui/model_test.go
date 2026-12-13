@@ -153,3 +153,20 @@ func TestNoticesShownOnceAtStartupAndAfterTurns(t *testing.T) {
 		t.Fatalf("each notice must appear exactly once:\n%s", m.Plain())
 	}
 }
+
+func TestStatusShowsAgentsMD(t *testing.T) {
+	for _, tc := range []struct {
+		loaded bool
+		want   string
+	}{
+		{true, "agents.md loaded"},
+		{false, "agents.md none"},
+	} {
+		m := New(Deps{Model: "gemini-4-neon", AgentsMDLoaded: tc.loaded})
+		m.input.SetValue("/status")
+		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if !strings.Contains(m.Plain(), tc.want) {
+			t.Fatalf("loaded=%v: status missing %q:\n%s", tc.loaded, tc.want, m.Plain())
+		}
+	}
+}

@@ -63,6 +63,10 @@ type SubAgentOptions struct {
 	// that run on Google's side rather than on this machine. Every sub-agent
 	// and workflow member gets them, because they only read the web.
 	WebTools []tool.Tool
+	// ProjectInstructions are the workspace's project rules (AGENTS.md). The
+	// planner and the executor get them after their own instruction; the
+	// workflow members do not.
+	ProjectInstructions string
 	// ModelFor, when set, picks the model for a sub-agent by name; nil or a nil
 	// result means the shared model. Tests use it to script each agent.
 	ModelFor func(agentName string) model.LLM
@@ -90,15 +94,13 @@ func BuildSubAgents(llm model.LLM, opts SubAgentOptions) ([]adkagent.Agent, erro
 		}
 	}
 
+	plannerInst, plannerProvider := instructionFields(plannerInstruction, opts.ProjectInstructions)
 	planner, err := llmagent.New(llmagent.Config{
-		Name:        PlannerName,
-		Description: "Analyzes the repository without editing files or running commands, can consult MCP tools and skills, and produces a clear, numbered execution plan.",
-		Model:       llm,
-		Instruction: `You are the planner sub-agent.
-You have read-only access to the workspace (list_files, read_file), and can search the web (google_search) or read a web page (url_context) when tools for them are available.
-When MCP tools are available, use them to look up information. When skills are available, load a relevant one (load_skill and its related tools) for reference procedures.
-Inspect the relevant files first, then output a concise, numbered step-by-step plan.
-Do not edit files or run commands. When the plan is done, transfer back to goost if the user also asked for execution.`,
+		Name:                  PlannerName,
+		Description:           "Analyzes the repository without editing files or running commands, can consult MCP tools and skills, and produces a clear, numbered execution plan.",
+		Model:                 llm,
+		Instruction:           plannerInst,
+		InstructionProvider:   plannerProvider,
 		GenerateContentConfig: genCfg(),
 		Tools:                 opts.ReadOnlyTools,
 		Toolsets:              opts.Toolsets,
@@ -107,16 +109,13 @@ Do not edit files or run commands. When the plan is done, transfer back to goost
 		return nil, fmt.Errorf("create planner sub-agent: %w", err)
 	}
 
+	executorInst, executorProvider := instructionFields(executorInstruction, opts.ProjectInstructions)
 	executor, err := llmagent.New(llmagent.Config{
-		Name:        ExecutorName,
-		Description: "Executes concrete tasks using workspace tools, MCP tools, and skills.",
-		Model:       llm,
-		Instruction: `You are the executor sub-agent.
-File tools (list_files, read_file, write_file, edit_file) work only inside the workspace.
-run_shell may read outside it, except home dot directories such as ~/.ssh, but writes only to the workspace and temp directories.
-Git-ignored .env files are off limits to every tool, and .mcp.json is read-only.
-google_search and url_context, when available, look things up on the web.
-Follow the plan, call local tools, MCP tools, or skills as needed, and report verified results concisely.`,
+		Name:                  ExecutorName,
+		Description:           "Executes concrete tasks using workspace tools, MCP tools, and skills.",
+		Model:                 llm,
+		Instruction:           executorInst,
+		InstructionProvider:   executorProvider,
 		GenerateContentConfig: genCfg(),
 		Tools:                 opts.Tools,
 		Toolsets:              opts.Toolsets,
@@ -131,3 +130,18 @@ Follow the plan, call local tools, MCP tools, or skills as needed, and report ve
 	}
 	return append([]adkagent.Agent{planner, executor}, workflows...), nil
 }
+
+// plannerInstruction is the planner's own instruction, before any project rules.
+const plannerInstruction = `You are the planner sub-agent.
+You have read-only access to the workspace (list_files, read_file), and can search the web (google_search) or read a web page (url_context) when tools for them are available.
+When MCP tools are available, use them to look up information. When skills are available, load a relevant one (load_skill and its related tools) for reference procedures.
+Inspect the relevant files first, then output a concise, numbered step-by-step plan.
+Do not edit files or run commands. When the plan is done, transfer back to goost if the user also asked for execution.`
+
+// executorInstruction is the executor's own instruction, before any project rules.
+const executorInstruction = `You are the executor sub-agent.
+File tools (list_files, read_file, write_file, edit_file) work only inside the workspace.
+run_shell may read outside it, except home dot directories such as ~/.ssh, but writes only to the workspace and temp directories.
+Git-ignored .env files are off limits to every tool, and .mcp.json is read-only.
+google_search and url_context, when available, look things up on the web.
+Follow the plan, call local tools, MCP tools, or skills as needed, and report verified results concisely.`

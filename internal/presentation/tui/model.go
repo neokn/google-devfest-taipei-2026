@@ -33,6 +33,9 @@ type Deps struct {
 	Reload func(ctx context.Context) (string, error)
 	// ListSkills returns currently available skills for /skills and /status.
 	ListSkills func(ctx context.Context) ([]SkillInfo, error)
+	// AgentsMDLoaded reports whether the workspace's AGENTS.md was loaded into
+	// the system instruction at startup; /status shows it.
+	AgentsMDLoaded bool
 	// Notices returns startup and runtime notices, such as MCP servers that
 	// failed or were skipped. The list only grows; each entry is shown once,
 	// at startup or after the turn that added it.
@@ -235,6 +238,11 @@ func (m *Model) submit() tea.Cmd {
 
 func (m *Model) showStatus() {
 	status := fmt.Sprintf("model %s\nauth %s", m.deps.Model, m.deps.AuthInfo)
+	if m.deps.AgentsMDLoaded {
+		status += "\nagents.md loaded"
+	} else {
+		status += "\nagents.md none"
+	}
 	if m.deps.ListSkills != nil {
 		list, err := m.deps.ListSkills(m.ctx)
 		if err != nil {
@@ -341,7 +349,7 @@ type reloadDoneMsg struct {
 const helpText = `Commands
   /skills          list available skills
   /reload          run go build, go vet, go test, then restart in place
-  /status          show the current model, auth, and skills configuration
+  /status          show the current model, auth, AGENTS.md and skills
   /help            show this help
   /quit            leave goost
 

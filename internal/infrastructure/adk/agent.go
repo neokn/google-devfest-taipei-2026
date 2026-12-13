@@ -29,11 +29,14 @@ Be concise, clear, and accurate.`
 
 // Options configures optional capabilities on the ADK agent.
 type Options struct {
-	Instruction   string
-	ThinkingLevel genai.ThinkingLevel
-	Tools         []tool.Tool
-	Toolsets      []tool.Toolset
-	SubAgents     []adkagent.Agent
+	Instruction string
+	// ProjectInstructions are the workspace's project rules (AGENTS.md),
+	// appended after Instruction; empty means none.
+	ProjectInstructions string
+	ThinkingLevel       genai.ThinkingLevel
+	Tools               []tool.Tool
+	Toolsets            []tool.Toolset
+	SubAgents           []adkagent.Agent
 }
 
 // Assistant is a long-lived ADK runner around one LLM agent.
@@ -62,11 +65,13 @@ func NewRootAgent(llm model.LLM, opts Options) (adkagent.Agent, error) {
 		thinkingLevel = genai.ThinkingLevelHigh
 	}
 
+	inst, instProvider := instructionFields(instruction, opts.ProjectInstructions)
 	ag, err := llmagent.New(llmagent.Config{
-		Name:        "goost",
-		Description: "Terminal coding assistant powered by Google ADK Go.",
-		Model:       llm,
-		Instruction: instruction,
+		Name:                "goost",
+		Description:         "Terminal coding assistant powered by Google ADK Go.",
+		Model:               llm,
+		Instruction:         inst,
+		InstructionProvider: instProvider,
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: &genai.ThinkingConfig{
 				ThinkingLevel: thinkingLevel,
@@ -80,6 +85,33 @@ func NewRootAgent(llm model.LLM, opts Options) (adkagent.Agent, error) {
 		return nil, fmt.Errorf("create agent: %w", err)
 	}
 	return ag, nil
+}
+
+// ProjectInstructionsHeading separates an agent's own instruction from the
+// project rules appended after it.
+const ProjectInstructionsHeading = "## Project Instructions (AGENTS.md)"
+
+// ComposeInstruction appends the project rules to base under
+// ProjectInstructionsHeading, keeping base (role and delegation rules) intact.
+// Empty project rules leave base unchanged.
+func ComposeInstruction(base, project string) string {
+	if project == "" {
+		return base
+	}
+	return base + "\n\n" + ProjectInstructionsHeading + "\n\n" + project
+}
+
+// instructionFields returns the Instruction and InstructionProvider for an
+// llmagent.Config. ADK treats Instruction as a template and replaces {name}
+// with session state, failing the turn when the key is missing; AGENTS.md is
+// user text that often holds braces (Go, JSON), so with project rules the
+// composed text goes through an InstructionProvider, which ADK passes as is.
+func instructionFields(base, project string) (string, llmagent.InstructionProvider) {
+	if project == "" {
+		return base, nil
+	}
+	composed := ComposeInstruction(base, project)
+	return "", func(adkagent.ReadonlyContext) (string, error) { return composed, nil }
 }
 
 // New builds the root agent (see NewRootAgent) behind an in-memory session and runner.
