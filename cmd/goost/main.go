@@ -55,12 +55,9 @@ type runtimeTools struct {
 	tools   []tool.Tool
 	// toolsets are every toolset attached so far, MCP and skills together.
 	toolsets []tool.Toolset
-	// skillToolsets is the skills toolset alone (empty without a skills
-	// directory). It is also in toolsets; the verifier gets only this part.
-	skillToolsets []tool.Toolset
-	skills        *skills.Catalog
-	mcp           *mcp.Toolset
-	closeFn       func() error
+	skills   *skills.Catalog
+	mcp      *mcp.Toolset
+	closeFn  func() error
 }
 
 func initRuntimeTools(workDir string) (*runtimeTools, error) {
@@ -99,29 +96,6 @@ func initRuntimeTools(workDir string) (*runtimeTools, error) {
 		tools:   combined,
 		closeFn: sb.Close,
 	}, nil
-}
-
-// readOnlyToolNames are the only local tools the planner sub-agent and the
-// read-only workflow members get. The planner also gets the web tools and the
-// MCP and skills toolsets (see subAgentOptions).
-var readOnlyToolNames = []string{"list_files", "read_file"}
-
-// selectTools returns the tools named in names, in that order, and fails when any
-// is missing so the planner never silently loses a capability.
-func selectTools(all []tool.Tool, names ...string) ([]tool.Tool, error) {
-	byName := make(map[string]tool.Tool, len(all))
-	for _, t := range all {
-		byName[t.Name()] = t
-	}
-	out := make([]tool.Tool, 0, len(names))
-	for _, n := range names {
-		t, ok := byName[n]
-		if !ok {
-			return nil, fmt.Errorf("tool %q is not registered", n)
-		}
-		out = append(out, t)
-	}
-	return out, nil
 }
 
 // attachMCP connects the MCP servers listed in the workspace's .mcp.json. When
@@ -163,15 +137,11 @@ func attachMCP(ctx context.Context, rt *runtimeTools, interactive bool) ([]strin
 }
 
 // reservedToolNames lists every tool name an MCP tool must not take: the tools
-// attached so far, the Gemini web tools the executor, planner and implementer
-// carry next to MCP, and transfer_to_agent, which ADK adds to the executor and
-// the planner (a duplicate fails the whole model turn; see adk.TransferToolName).
+// attached so far and the Gemini web tools the root agent carries next to MCP.
 // goost's own tools win over same-named MCP tools: they are the ones the sandbox
-// and skills rules cover. exit_loop is not reserved: only the verifier has it,
-// and the verifier mounts no MCP toolset (only skills). If the verifier ever
-// gets the MCP toolset, add "exit_loop" to the names returned here.
+// and skills rules cover.
 func reservedToolNames(ctx context.Context, rt *runtimeTools) ([]string, error) {
-	names := []string{adk.TransferToolName}
+	var names []string
 	for _, t := range slices.Concat(rt.tools, webTools()) {
 		names = append(names, t.Name())
 	}
@@ -206,7 +176,6 @@ func attachSkills(ctx context.Context, rt *runtimeTools, skillsDir string) error
 	rt.closeFn = func() error { return errors.Join(cat.Close(), prev()) }
 	if ts := cat.Toolset(); ts != nil {
 		rt.toolsets = append(rt.toolsets, ts)
-		rt.skillToolsets = append(rt.skillToolsets, ts)
 	}
 	return nil
 }
@@ -303,32 +272,23 @@ func main() {
 	}
 }
 
-// subAgentOptions is what the sub-agents carry. The planner gets the read-only
-// local tools plus every toolset (MCP and skills), so it cannot edit files or
-// run commands, but an MCP tool may still act on an external system. The
-// executor and implementer get every tool and toolset. The verifier gets only
-// the skills toolset (SkillToolsets), never MCP. All of them get the Gemini web
-// tools.
-func subAgentOptions(rt *runtimeTools) (adk.SubAgentOptions, error) {
-	readOnly, err := selectTools(rt.tools, readOnlyToolNames...)
-	if err != nil {
-		return adk.SubAgentOptions{}, err
-	}
-	return adk.SubAgentOptions{
-		ReadOnlyTools: readOnly,
-		Tools:         rt.tools,
-		Toolsets:      rt.toolsets,
-		SkillToolsets: rt.skillToolsets,
-		WebTools:      webTools(),
-	}, nil
-}
-
-// webTools are the Gemini built-in tools every sub-agent gets.
+// webTools are the Gemini built-in tools the root agent carries next to its own.
 func webTools() []tool.Tool {
 	return []tool.Tool{geminitool.GoogleSearch{}, geminitool.UrlContext{}}
 }
 
-// rootAgentInputs builds the model and the coordinator options shared by the
+// rootOptions is what the root agent carries: every local tool (list_files,
+// read_file, write_file, edit_file, run_shell) and the Gemini web tools, plus
+// every toolset (MCP and skills).
+func rootOptions(rt *runtimeTools) adk.Options {
+	return adk.Options{
+		Instruction: adk.Instruction,
+		Tools:       slices.Concat(rt.tools, webTools()),
+		Toolsets:    rt.toolsets,
+	}
+}
+
+// rootAgentInputs builds the model and the root agent options shared by the
 // TUI, -p and the web UI.
 func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (model.LLM, adk.Options, error) {
 	llm, err := gemini.New(ctx, gemini.Config{
@@ -340,19 +300,7 @@ func rootAgentInputs(ctx context.Context, cfg cli.Config, rt *runtimeTools) (mod
 	if err != nil {
 		return nil, adk.Options{}, err
 	}
-	subOpts, err := subAgentOptions(rt)
-	if err != nil {
-		return nil, adk.Options{}, err
-	}
-	// Built fresh for every assistant: ADK binds each sub-agent to one parent.
-	subAgents, err := adk.BuildSubAgents(llm, subOpts)
-	if err != nil {
-		return nil, adk.Options{}, err
-	}
-	return llm, adk.Options{
-		Instruction: adk.CoordinatorInstruction,
-		SubAgents:   subAgents,
-	}, nil
+	return llm, rootOptions(rt), nil
 }
 
 func newAssistant(ctx context.Context, cfg cli.Config, rt *runtimeTools) (*adk.Assistant, error) {

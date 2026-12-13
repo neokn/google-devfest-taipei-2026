@@ -19,7 +19,7 @@ type ToolResult struct {
 // Event is one step of an assistant turn, already stripped of vendor detail.
 type Event struct {
 	// Author names the agent that produced the event; empty or "goost" is the
-	// main agent, anything else a sub-agent.
+	// main agent, anything else another agent.
 	Author string
 	// Partial reports that Text is a streamed fragment of the reply.
 	Partial bool

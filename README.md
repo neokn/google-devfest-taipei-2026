@@ -83,8 +83,6 @@ internal/core/component/conversation/application/usecase/sendprompt/
                                             SendPrompt：送出一則 prompt 的 use case
 
 internal/infrastructure/adk/agent.go        ADK llmagent + runner + session 核心迴圈，把 ADK 事件轉成 Core 的 Event
-internal/infrastructure/adk/subagents.go    coordinator 指示，以及 planner 與 executor 兩個 sub-agent
-internal/infrastructure/adk/workflows.go    plan_and_review（Sequential）、parallel_review（Parallel）、implement_and_verify（Loop）三個 workflow agent
 internal/infrastructure/adk/web.go          ADK Developer Web UI（--web）的啟動參數，只綁 127.0.0.1
 internal/infrastructure/gemini/gemini.go    Gemini model 連線設定（Vertex AI ADC / API Key）
 internal/infrastructure/mcp/                讀取 .mcp.json，用 mcptoolset 接入 stdio / http / sse 的 MCP server（含 OAuth）

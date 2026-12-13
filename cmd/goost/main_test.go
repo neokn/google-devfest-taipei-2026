@@ -80,8 +80,8 @@ func TestAttachSkillsRegistersSkillToolsetWhenPresent(t *testing.T) {
 	if err := attachSkills(context.Background(), rt, ""); err != nil {
 		t.Fatalf("attachSkills (empty) failed: %v", err)
 	}
-	if len(rt.toolsets) != 0 || len(rt.skillToolsets) != 0 {
-		t.Fatalf("toolsets = %d, skillToolsets = %d, want 0 and 0", len(rt.toolsets), len(rt.skillToolsets))
+	if len(rt.toolsets) != 0 {
+		t.Fatalf("toolsets = %d, want 0", len(rt.toolsets))
 	}
 
 	// Create a valid skill under skills/ and re-attach.
@@ -97,11 +97,8 @@ func TestAttachSkillsRegistersSkillToolsetWhenPresent(t *testing.T) {
 	if err := attachSkills(context.Background(), rt, ""); err != nil {
 		t.Fatalf("attachSkills (with skill) failed: %v", err)
 	}
-	if len(rt.toolsets) != 1 || len(rt.skillToolsets) != 1 {
-		t.Fatalf("toolsets = %d, skillToolsets = %d, want 1 and 1", len(rt.toolsets), len(rt.skillToolsets))
-	}
-	if rt.toolsets[0] != rt.skillToolsets[0] {
-		t.Fatal("skillToolsets must hold the same skills toolset that toolsets does")
+	if len(rt.toolsets) != 1 {
+		t.Fatalf("toolsets = %d, want 1", len(rt.toolsets))
 	}
 	list, err := rt.skills.List(context.Background())
 	if err != nil {
@@ -109,30 +106,6 @@ func TestAttachSkillsRegistersSkillToolsetWhenPresent(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Name != "demo-skill" {
 		t.Fatalf("skills = %+v, want demo-skill", list)
-	}
-}
-
-func TestSelectToolsPicksExactlyTheReadOnlySet(t *testing.T) {
-	rt, err := initRuntimeTools(t.TempDir())
-	if err != nil {
-		t.Fatalf("initRuntimeTools failed: %v", err)
-	}
-	defer rt.closeFn()
-
-	got, err := selectTools(rt.tools, readOnlyToolNames...)
-	if err != nil {
-		t.Fatalf("selectTools: %v", err)
-	}
-	if len(got) != 2 || got[0].Name() != "list_files" || got[1].Name() != "read_file" {
-		names := make([]string, len(got))
-		for i, tl := range got {
-			names[i] = tl.Name()
-		}
-		t.Fatalf("read-only tools = %v, want [list_files read_file]", names)
-	}
-
-	if _, err := selectTools(rt.tools, "list_files", "no_such_tool"); err == nil {
-		t.Fatal("expected error for an unregistered tool name")
 	}
 }
 
@@ -212,68 +185,28 @@ func writeMCPConfig(t *testing.T, dir, tools string) {
 	}
 }
 
-// TestReservedToolNamesIncludeADKTransferTool: ADK adds transfer_to_agent to
-// the executor and the planner itself, so an MCP tool of that name would fail
-// every turn of both.
-func TestReservedToolNamesIncludeADKTransferTool(t *testing.T) {
-	rt, err := initRuntimeTools(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rt.closeFn() })
-	names, err := reservedToolNames(t.Context(), rt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(names, adk.TransferToolName) {
-		t.Errorf("reserved %v missing %s", names, adk.TransferToolName)
-	}
-}
-
-// firstTurnTools runs one user turn through the real wiring (rt's tools and
-// toolsets, subAgentOptions): the coordinator transfers to target, and the
-// returned names are the tools the agent named member saw on its first model
-// turn. It fails the test when any turn fails.
-func firstTurnTools(t *testing.T, rt *runtimeTools, target, member string) []string {
+// firstTurnTools runs one user turn through the real wiring (rootOptions over
+// rt's tools and toolsets) and returns the names of the tools the model was
+// offered on its first turn. It fails the test when the turn fails.
+func firstTurnTools(t *testing.T, rt *runtimeTools) []string {
 	t.Helper()
 	var seen []string
-	record := func(req *model.LLMRequest) (*model.LLMResponse, error) {
-		for name := range req.Tools {
-			seen = append(seen, name)
-		}
-		return adktest.TextResponse("ok"), nil
-	}
-	transfer := func(*model.LLMRequest) (*model.LLMResponse, error) {
-		return adktest.ToolCallResponse("t1", adk.TransferToolName, map[string]any{"agent_name": target}), nil
-	}
-	// The executor and the planner share the coordinator's model; workflow
-	// members get their own.
-	root := &adktest.ScriptedLLM{ModelName: "gemini-test", Steps: []adktest.Step{transfer}}
-	memberLLM := &adktest.ScriptedLLM{ModelName: "gemini-test", Steps: []adktest.Step{record}}
-	if member == adk.ExecutorName || member == adk.PlannerName {
-		root.Steps = append(root.Steps, record)
-	}
-	opts, err := subAgentOptions(rt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts.ModelFor = func(name string) model.LLM {
-		if name == member {
-			return memberLLM
-		}
-		return nil
-	}
-	subs, err := adk.BuildSubAgents(root, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ag, err := adk.New(t.Context(), root, adk.Options{Instruction: adk.CoordinatorInstruction, SubAgents: subs})
+	llm := &adktest.ScriptedLLM{ModelName: "gemini-test", Steps: []adktest.Step{
+		func(req *model.LLMRequest) (*model.LLMResponse, error) {
+			for name := range req.Tools {
+				seen = append(seen, name)
+			}
+			return adktest.TextResponse("ok"), nil
+		},
+	}}
+	ag, err := adk.New(t.Context(), llm, rootOptions(rt))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ag.Send(t.Context(), "use greet", func(assistant.Event) error { return nil }); err != nil {
-		t.Fatalf("a turn through %s failed: %v", target, err)
+		t.Fatalf("a turn failed: %v", err)
 	}
+	slices.Sort(seen)
 	return seen
 }
 
@@ -293,75 +226,9 @@ func mcpRuntime(t *testing.T, tools string) *runtimeTools {
 	return rt
 }
 
-// TestMCPToolNamedLikeADKTransferToolDoesNotBreakExecutor: an MCP server that
-// exposes transfer_to_agent must be skipped, not fail the model turn of the
-// executor or the planner (both mount MCP and both get ADK's own
-// transfer_to_agent) with ADK's "duplicate tool" error.
-func TestMCPToolNamedLikeADKTransferToolDoesNotBreakExecutor(t *testing.T) {
-	rt := mcpRuntime(t, "greet,"+adk.TransferToolName)
-	for _, name := range []string{adk.ExecutorName, adk.PlannerName} {
-		got := firstTurnTools(t, rt, name, name)
-		if !slices.Contains(got, "greet") || !slices.Contains(got, adk.TransferToolName) {
-			t.Fatalf("%s tools = %v, want greet and ADK's transfer_to_agent", name, got)
-		}
-	}
-	var skipped bool
-	for _, p := range rt.mcpProblems() {
-		skipped = skipped || strings.Contains(p, `"transfer_to_agent" skipped`)
-	}
-	if !skipped {
-		t.Errorf("problems = %v, want the skipped transfer_to_agent reported", rt.mcpProblems())
-	}
-}
-
-// TestMCPToolsNamedLikeGeminiWebToolsAreSkipped: the executor and implementer
-// already carry google_search and url_context, so a same-named MCP tool would
-// reach Gemini next to the built-in; it is skipped and reported. exit_loop is
-// not reserved: only the verifier has it, and the verifier mounts no MCP
-// toolset (see TestVerifierGetsSkillsButNotMCP). The exact tool sets show which
-// MCP tools are mounted and that ADK adds nothing else to these agents.
-func TestMCPToolsNamedLikeGeminiWebToolsAreSkipped(t *testing.T) {
-	rt := mcpRuntime(t, "greet,google_search,url_context,exit_loop")
-	own := []string{"list_files", "edit_file", "read_file", "write_file", "run_shell"}
-	readOnly := []string{"list_files", "read_file"}
-	mounted := []string{"greet", "exit_loop"}
-	for _, c := range []struct {
-		target, member string
-		want           []string
-	}{
-		// The executor can transfer back, so ADK adds transfer_to_agent.
-		{adk.ExecutorName, adk.ExecutorName, slices.Concat(own, mounted, []string{adk.TransferToolName})},
-		// The planner mounts MCP too, but only the read-only local tools, and it
-		// can transfer back as well.
-		{adk.PlannerName, adk.PlannerName, slices.Concat(readOnly, mounted, []string{adk.TransferToolName})},
-		// Workflow members cannot transfer away.
-		{adk.ImplementAndVerifyName, "implementer", slices.Concat(own, mounted)},
-	} {
-		got := firstTurnTools(t, rt, c.target, c.member)
-		slices.Sort(got)
-		want := slices.Clone(c.want)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s tools = %v, want %v", c.member, got, want)
-		}
-	}
-	for _, name := range []string{"google_search", "url_context"} {
-		var skipped bool
-		for _, p := range rt.mcpProblems() {
-			skipped = skipped || strings.Contains(p, `"`+name+`" skipped`)
-		}
-		if !skipped {
-			t.Errorf("problems = %v, want the skipped %s reported", rt.mcpProblems(), name)
-		}
-	}
-}
-
-// TestVerifierGetsSkillsButNotMCP: through the real wiring, the verifier mounts
-// the skills toolset and no MCP toolset. The fake MCP server also exposes
-// exit_loop, so mounting MCP on the verifier would fail its turn with ADK's
-// "duplicate tool" error (exit_loop is not a reserved name for that reason; see
-// reservedToolNames).
-func TestVerifierGetsSkillsButNotMCP(t *testing.T) {
+// TestRootOptionsCarryEveryToolAndToolset: the root agent gets the write and
+// shell tools next to the read tools, the Gemini web tools, and the toolsets.
+func TestRootOptionsCarryEveryToolAndToolset(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "skills", "demo"), 0o755); err != nil {
 		t.Fatal(err)
@@ -370,7 +237,7 @@ func TestVerifierGetsSkillsButNotMCP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "skills", "demo", "SKILL.md"), []byte(skill), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeMCPConfig(t, dir, "greet,exit_loop")
+	writeMCPConfig(t, dir, "greet")
 	rt, err := initRuntimeTools(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -384,11 +251,50 @@ func TestVerifierGetsSkillsButNotMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := firstTurnTools(t, rt, adk.ImplementAndVerifyName, "verifier")
-	slices.Sort(got)
-	want := []string{"list_files", "read_file", "run_shell", "exit_loop", "list_skills", "load_skill", "load_skill_resource"}
+	opts := rootOptions(rt)
+	if opts.Instruction != adk.Instruction {
+		t.Errorf("instruction = %q, want adk.Instruction", opts.Instruction)
+	}
+	var names []string
+	for _, tl := range opts.Tools {
+		names = append(names, tl.Name())
+	}
+	for _, want := range []string{"list_files", "read_file", "write_file", "edit_file", "run_shell", "google_search", "url_context"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("root tools %v missing %s", names, want)
+		}
+	}
+	if len(opts.Toolsets) != 2 || !slices.Equal(opts.Toolsets, rt.toolsets) {
+		t.Errorf("root toolsets = %d, want the MCP and skills toolsets (%d)", len(opts.Toolsets), len(rt.toolsets))
+	}
+
+	got := firstTurnTools(t, rt)
+	want := []string{"list_files", "edit_file", "read_file", "write_file", "run_shell", "greet", "list_skills", "load_skill", "load_skill_resource"}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("verifier tools = %v, want %v (skills but no MCP, no write_file or edit_file)", got, want)
+		t.Errorf("root tools = %v, want %v", got, want)
+	}
+}
+
+// TestMCPToolsNamedLikeGeminiWebToolsAreSkipped: the root agent already carries
+// google_search and url_context, so a same-named MCP tool would reach Gemini
+// next to the built-in; it is skipped and reported. The exact tool set shows
+// which MCP tools are mounted and that ADK adds nothing else to the agent.
+func TestMCPToolsNamedLikeGeminiWebToolsAreSkipped(t *testing.T) {
+	rt := mcpRuntime(t, "greet,google_search,url_context")
+	got := firstTurnTools(t, rt)
+	want := []string{"list_files", "edit_file", "read_file", "write_file", "run_shell", "greet"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("root tools = %v, want %v", got, want)
+	}
+	for _, name := range []string{"google_search", "url_context"} {
+		var skipped bool
+		for _, p := range rt.mcpProblems() {
+			skipped = skipped || strings.Contains(p, `"`+name+`" skipped`)
+		}
+		if !skipped {
+			t.Errorf("problems = %v, want the skipped %s reported", rt.mcpProblems(), name)
+		}
 	}
 }

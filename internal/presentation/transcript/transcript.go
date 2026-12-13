@@ -70,7 +70,7 @@ func (b *Buffer) Apply(ev sendprompt.Event) Output {
 		if text != "" {
 			out.Stream = text
 			if !b.streaming && title != "" {
-				out.Stream = title + "  " + text // a sub-agent starts speaking
+				out.Stream = title + "  " + text // another agent starts speaking
 			}
 			b.appendStream(title, text)
 		}
@@ -182,7 +182,7 @@ func Label(line Line) string {
 		return "you"
 	case KindAssistant:
 		if line.Title != "" {
-			return line.Title // a sub-agent
+			return line.Title // another agent
 		}
 		return "goost"
 	case KindToolCall:

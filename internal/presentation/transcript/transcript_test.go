@@ -104,7 +104,7 @@ func TestLabelCoversEveryKind(t *testing.T) {
 	}{
 		{"user", Line{Kind: KindUser, Title: "ignored"}, "you"},
 		{"assistant", Line{Kind: KindAssistant}, "goost"},
-		{"sub-agent", Line{Kind: KindAssistant, Title: "security_reviewer"}, "security_reviewer"},
+		{"other agent", Line{Kind: KindAssistant, Title: "helper"}, "helper"},
 		{"tool call", Line{Kind: KindToolCall, Title: "read_file"}, "→ read_file"},
 		{"tool call without title", Line{Kind: KindToolCall}, "→ "},
 		{"tool result", Line{Kind: KindToolResult, Title: "read_file"}, "← read_file"},
@@ -152,23 +152,23 @@ func TestFormatLineUsesLabel(t *testing.T) {
 	}
 }
 
-func TestSubAgentRepliesAreLabelled(t *testing.T) {
+func TestOtherAgentRepliesAreLabelled(t *testing.T) {
 	var b Buffer
 	var w strings.Builder
 	for _, ev := range []sendprompt.Event{
-		{Author: "plan_drafter", Partial: true, Text: "1. a"},
-		{Author: "plan_drafter", Partial: true, Text: "nd b"},
-		{Author: "plan_drafter", Text: "1. and b"},
-		{Author: "security_reviewer", Text: "no issues"},
+		{Author: "alpha", Partial: true, Text: "1. a"},
+		{Author: "alpha", Partial: true, Text: "nd b"},
+		{Author: "alpha", Text: "1. and b"},
+		{Author: "beta", Text: "no issues"},
 		{Author: "goost", Text: "done"},
 	} {
 		Write(&w, b.Apply(ev))
 	}
-	want := "plan_drafter  1. and b\nsecurity_reviewer  no issues\ngoost  done\n"
+	want := "alpha  1. and b\nbeta  no issues\ngoost  done\n"
 	if got := w.String(); got != want {
 		t.Fatalf("printed %q, want %q", got, want)
 	}
-	if b.Lines[0].Title != "plan_drafter" || b.Lines[1].Title != "security_reviewer" || b.Lines[2].Title != "" {
+	if b.Lines[0].Title != "alpha" || b.Lines[1].Title != "beta" || b.Lines[2].Title != "" {
 		t.Fatalf("titles = %+v", b.Lines)
 	}
 }

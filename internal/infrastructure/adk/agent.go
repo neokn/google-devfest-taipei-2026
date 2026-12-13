@@ -27,13 +27,22 @@ const AppName = "goost"
 const defaultInstruction = `You are goost, a helpful coding assistant running inside the terminal.
 Be concise, clear, and accurate.`
 
+// Instruction is the root agent's instruction in the real app: goost holds every
+// tool itself and says what each one may touch.
+const Instruction = `You are goost, a coding assistant running inside the terminal.
+File tools (list_files, read_file, write_file, edit_file) work only inside the workspace.
+run_shell may read outside it, except home dot directories such as ~/.ssh, but writes only to the workspace and temp directories.
+Git-ignored .env files are off limits to every tool, and .mcp.json is read-only.
+google_search and url_context, when available, look things up on the web.
+When MCP tools are available, use them to look up information or act on the external systems they cover. When skills are available, load a relevant one (load_skill and its related tools) for reference procedures.
+Call local tools, MCP tools, or skills as needed, and report verified results concisely.`
+
 // Options configures optional capabilities on the ADK agent.
 type Options struct {
 	Instruction   string
 	ThinkingLevel genai.ThinkingLevel
 	Tools         []tool.Tool
 	Toolsets      []tool.Toolset
-	SubAgents     []adkagent.Agent
 }
 
 // Assistant is a long-lived ADK runner around one LLM agent.
@@ -72,9 +81,8 @@ func NewRootAgent(llm model.LLM, opts Options) (adkagent.Agent, error) {
 				ThinkingLevel: thinkingLevel,
 			},
 		},
-		Tools:     opts.Tools,
-		Toolsets:  opts.Toolsets,
-		SubAgents: opts.SubAgents,
+		Tools:    opts.Tools,
+		Toolsets: opts.Toolsets,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create agent: %w", err)
@@ -147,11 +155,6 @@ func (a *Assistant) Send(ctx context.Context, prompt string, yield func(assistan
 // a non-partial one is what ends a streamed reply downstream.
 func toEvent(ev *session.Event) (assistant.Event, bool) {
 	if ev == nil || ev.Content == nil {
-		return assistant.Event{}, false
-	}
-	// Concurrent agents would interleave their streamed fragments; their
-	// finished event carries the whole reply anyway.
-	if ev.Partial && parallelMembers[ev.Author] {
 		return assistant.Event{}, false
 	}
 	out := assistant.Event{Author: ev.Author, Partial: ev.Partial}

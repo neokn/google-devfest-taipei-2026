@@ -13,7 +13,7 @@ import (
 )
 
 // webWriteTimeout bounds one streamed reply. ADK's defaults (15s for the
-// server, 2m for SSE) cut off long agent turns such as parallel_review.
+// server, 2m for SSE) cut off long agent turns with many tool calls.
 const webWriteTimeout = "15m"
 
 // WebArgs are the ADK launcher arguments for the developer web UI on port:
