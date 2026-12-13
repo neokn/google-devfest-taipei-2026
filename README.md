@@ -1,5 +1,7 @@
 # goost — Google DevFest Taipei 2026 Workshop
 
+<p align="center"><img src="docs/images/goost.png" alt="Goost" width="320"></p>
+
 用 Go + [Google ADK Go](https://pkg.go.dev/google.golang.org/adk/v2) + Bubble Tea，在 90 分鐘內從零打造一個終端機 AI Coding Agent Harness！
 
 這個專案已經有一個可啟動的 Bubble Tea TUI，能透過 ADK `llmagent` + `runner` + `session` 與 Gemini 串流對話。講義共九個階段，帶你一步步把它擴充成完整的 Coding Agent。
